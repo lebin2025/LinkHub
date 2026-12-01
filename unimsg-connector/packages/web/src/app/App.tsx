@@ -10,6 +10,7 @@ import { GroupViewPreview } from '../features/preview/GroupViewPreview';
 import { AuthGate } from '../features/auth/AuthGate';
 import { AutoReplyPage } from '../features/automation/AutoReplyPage';
 import { StatsPage } from '../features/stats/StatsPage';
+import { ContactsPage } from '../features/contacts/ContactsPage';
 
 export function App() {
   return (
@@ -25,6 +26,8 @@ export function App() {
           <Route path="/inbox" element={<InboxPage />} />
           <Route path="/inbox/:traceId" element={<InboxPage />} />
           <Route path="/todos" element={<TodosPage />} />
+          {/* 通讯录：从平台通讯录找人，直接发起首次对话（赛题层次 3） */}
+          <Route path="/contacts" element={<ContactsPage />} />
           <Route path="/auto-reply" element={<AutoReplyPage />} />
           <Route path="/stats" element={<StatsPage />} />
           <Route path="/trace" element={<TracePage />} />

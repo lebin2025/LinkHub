@@ -1,12 +1,17 @@
 /**
- * `GET /api/contacts?platform=feishu`：给「发送给」选择器提供可读目标名录。
+ * 通讯录相关的两个只读接口：
  *
- * 只读、带缓存（60s）；不返回任何令牌。飞书走本人 user_access_token 的会话列表
- * （单聊也带名字），其它平台如实返回「不可用 + 原因」，不假装有通讯录。
+ *  - `GET /api/contacts?platform=feishu`：**会话名录**（你已经有的会话），
+ *    给「发送给」选择器提供可读目标；带 60s 缓存，不返回任何令牌。
+ *  - `GET /api/contacts/people?platform=feishu&q=杨`：**通讯录人员检索**（层次 3），
+ *    从平台通讯录按名字找人，用于发起首次对话。每个请求都真打平台接口，
+ *    不缓存——通讯录变动（新人入职/离职）比会话频繁，缓存反而误导。
+ *
+ * 两个接口失败时都返回「不可用 + 中文原因」，绝不用空数组假装查无此人。
  */
 import { Router, type Request, type Response } from 'express';
 import { Platform } from '@unimsg/shared';
-import { listDirectory } from '../services/contactDirectory';
+import { listDirectory, searchPeople } from '../services/contactDirectory';
 
 const PLATFORMS = new Set<string>(Object.values(Platform));
 
@@ -24,6 +29,25 @@ export function contactsRouter(): Router {
       res.json({ ok: true, data: result });
     } catch (e) {
       res.status(500).json({ ok: false, error: e instanceof Error ? e.message : '读取名录失败' });
+    }
+  });
+
+  router.get('/contacts/people', async (req: Request, res: Response) => {
+    const raw = String(req.query.platform ?? '').trim();
+    if (!PLATFORMS.has(raw)) {
+      res.status(400).json({ ok: false, error: `platform 不合法：${raw || '(空)'}` });
+      return;
+    }
+    const q = String(req.query.q ?? '').trim();
+    if (q.length > 64) {
+      res.status(400).json({ ok: false, error: '搜索关键词最长 64 字符' });
+      return;
+    }
+    try {
+      const result = await searchPeople(raw as Platform, q);
+      res.json({ ok: true, data: result });
+    } catch (e) {
+      res.status(500).json({ ok: false, error: e instanceof Error ? e.message : '通讯录检索失败' });
     }
   });
 

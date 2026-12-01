@@ -773,9 +773,15 @@ export class MessageService {
     const attachments = req.attachments ?? [];
     const info = describeAttachmentsWithPreview(attachments);
 
-    // 目标会话：用户显式指定优先；否则复用该平台最近一条已知会话（可用但不是伪造）
-    let conversationId = req.conversationId;
-    let conversationType = req.conversationType;
+    // 目标：通讯录里的人（层次 3）优先。
+    // 给了一个人的平台 ID 时，会话由平台按「发第一条消息」自动建立，
+    // 我们只把这个人当成单聊会话的标识来记账——所以不再要求 conversationId，
+    // 也不去复用「最近一条已知会话」（那会把消息发到不相干的人那里）。
+    const targetUserId = req.targetUserId?.trim();
+    let conversationId = targetUserId || req.conversationId;
+    let conversationType: 'group' | 'p2p' | undefined = targetUserId
+      ? (req.conversationType ?? 'p2p')
+      : req.conversationType;
     if (!conversationId) {
       const recent = this.repo.list({ platform: req.platform }).find((m) => m.conversation?.id);
       conversationId = recent?.conversation?.id;
@@ -789,7 +795,7 @@ export class MessageService {
         conversationType = conversationType ?? 'p2p';
       } else {
         throw new Error(
-          `向 ${req.platform} 发送缺少目标会话：请在收件箱打开一条消息点「回复」，或填写会话 ID（conversationId）后重试`,
+          `向 ${req.platform} 发送缺少目标：请在收件箱打开一条消息点「回复」、从通讯录选择一个人，或填写会话 ID（conversationId）后重试`,
         );
       }
     }
@@ -827,6 +833,8 @@ export class MessageService {
         type: conversationType ?? 'group',
         ...(req.conversationTitle ? { title: req.conversationTitle } : {}),
       },
+      // 按人投递：适配器据此走 open_id / --user，而不是把会话 ID 当收件人
+      ...(targetUserId ? { targetUserId } : {}),
       // 「同时加为待办」不是旁路：同一条消息记录就是待办本身（type=todo），
       // 标题 / 截止时间手填；发送链路仍按文本投递，connector 只看 reply/body。
       type: req.todo ? 'todo' : 'text',

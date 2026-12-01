@@ -15,6 +15,7 @@ import type {
   AuthStatus,
   DownloadedFile,
   ContactDirectory,
+  ContactPeople,
   PublicUser,
   DemoApi,
   DingtalkLoginOptions,
@@ -563,7 +564,7 @@ export class MockApi implements DemoApi {
     }));
   }
 
-  /** Mock 没有真实通讯录：返回不可用，让 UI 退回「只列已有会话」 */
+  /** 演示模式没有真实通讯录：返回不可用，让 UI 退回「只列已有会话」 */
   async contacts(platform: Platform): Promise<ContactDirectory> {
     await this.wait();
     return {
@@ -572,6 +573,32 @@ export class MockApi implements DemoApi {
       reason: '演示模式没有真实通讯录，只能发给已有会话。',
       items: [],
     };
+  }
+
+  /**
+   * 演示模式的通讯录：给几条假人，让「搜人 → 发起对话」的交互能点通。
+   * 明确标 available=false 之外另给 mock 名单，避免演示时页面一片空白——
+   * 但 source 写清「演示数据」，不冒充真实通讯录。
+   */
+  async contactsPeople(platform: Platform, query: string): Promise<ContactPeople> {
+    await this.wait();
+    const kw = query.trim();
+    if (!kw) return { platform, available: true, items: [], source: '请输入姓名关键词后搜索（演示数据）' };
+    if (platform !== Platform.FEISHU && platform !== Platform.DINGTALK) {
+      return {
+        platform,
+        available: false,
+        reason: platform === Platform.WECHAT
+          ? '微信个人版没有通讯录接口（演示模式）'
+          : '邮箱不使用通讯录',
+        items: [],
+      };
+    }
+    const demo = [
+      { id: `${platform}-demo-yang`, name: '杨老师（演示）', detail: '演示数据' },
+      { id: `${platform}-demo-zhang`, name: '张三（演示）', detail: '演示数据' },
+    ].filter((p) => p.name.includes(kw));
+    return { platform, available: true, items: demo, source: '演示数据（非真实通讯录）' };
   }
 
   /** 演示模式的账号体系：本地内存校验，刷新即失效，绝不冒充真实后端 */

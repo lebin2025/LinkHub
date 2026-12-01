@@ -28,6 +28,7 @@ import type {
   AuthStatus,
   DownloadedFile,
   ContactDirectory,
+  ContactPeople,
   DoctorReport,
   PublicUser,
   DingtalkLoginOptions,
@@ -391,6 +392,27 @@ export class HttpApi implements MessageApi {
       if (body.data) return body.data;
     } catch {
       // 旧后端 / 网络异常：不阻断发送，退回空名录
+    }
+    return { platform, available: false, items: [] };
+  }
+
+  /**
+   * 通讯录人员检索：与名录不同，这个接口的失败要**原样显示**给用户——
+   * 「没开通讯录权限」和「查无此人」是两回事，混在一起会让人白找半天。
+   */
+  async contactsPeople(platform: Platform, query: string): Promise<ContactPeople> {
+    try {
+      const body = await this.request<{ data?: ContactPeople }>(
+        `/api/contacts/people?platform=${encodeURIComponent(platform)}&q=${encodeURIComponent(query)}`,
+      );
+      if (body.data) return body.data;
+    } catch (e) {
+      return {
+        platform,
+        available: false,
+        reason: e instanceof Error ? e.message : '通讯录检索失败',
+        items: [],
+      };
     }
     return { platform, available: false, items: [] };
   }

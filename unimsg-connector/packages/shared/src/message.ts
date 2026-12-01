@@ -217,6 +217,17 @@ export interface ComposeRequest {
    * 传了就记进 conversation.title，新建会话直接显示人话。
    */
   conversationTitle?: string;
+  /**
+   * 「直接发给通讯录里的某个人」——赛题 A 层次 3 的核心入口。
+   *
+   * 与 conversationId 的区别：conversationId 要求**先有这个会话**（收到过消息，或
+   * 平台会话列表里已经存在），而 targetUserId 是平台侧的人员 ID（飞书 open_id /
+   * 钉钉 userId），首次给一个人发消息靠它——平台会自己把单聊会话建起来。
+   *
+   * 给了 targetUserId 时 conversationId 可以不传；两者同时给时以 targetUserId 为准，
+   * conversationTitle 仍会用作会话显示名。
+   */
+  targetUserId?: string;
   /** 邮箱平台专用：从哪个邮箱账号发出（MAIL_<KEY> 的 key）；不填则用首个已配置账号 */
   mailAccount?: string;
   /**
@@ -501,6 +512,14 @@ export interface UnifiedMessage {
   externalId: string; // 平台侧原始消息 ID
   sender: Sender;
   conversation?: Conversation; // 消息所属会话（群/单聊），真实回写使用
+  /**
+   * 本次发送的目标是「通讯录里的某个人」时才有的平台人员 ID。
+   *
+   * 只有主动发起（compose）会写它；收到别人消息 / 回复原会话时一律为空。
+   * 适配器据此改走「按人投递」（飞书 receive_id_type=open_id、钉钉 --user），
+   * 不再把 conversation.id 当成会话 ID 用——两者在钉钉上是完全不同的参数。
+   */
+  targetUserId?: string;
   type: MsgType;
   body: string;
   intent?: string; // 大模型识别的意图

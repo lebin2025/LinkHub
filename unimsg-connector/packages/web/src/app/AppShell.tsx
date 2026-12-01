@@ -7,6 +7,7 @@ import {
   ApiOutlined,
   CheckOutlined,  BarChartOutlined,
   CheckSquareOutlined,
+  ContactsOutlined,
   DownOutlined,
   HistoryOutlined,
   InboxOutlined,
@@ -599,6 +600,13 @@ export function AppShell() {
               focused={activeNavKey === 'to:/todos'}
             />
             <SideLink
+              to="/contacts"
+              icon={<ContactsOutlined />}
+              label="通讯录"
+              itemRef={registerNavItem('to:/contacts')}
+              focused={activeNavKey === 'to:/contacts'}
+            />
+            <SideLink
               to="/trace"
               icon={<HistoryOutlined />}
               label="全链路回放"
@@ -861,6 +869,13 @@ export function AppShell() {
           >
             <InboxOutlined />
             <span>收件箱</span>
+          </NavLink>
+          <NavLink
+            to="/contacts"
+            className={({ isActive }) => `mobile-nav__item${isActive ? ' is-active' : ''}`}
+          >
+            <ContactsOutlined />
+            <span>通讯录</span>
           </NavLink>
           <NavLink
             to="/connect"

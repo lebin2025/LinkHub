@@ -11,6 +11,7 @@ export interface PageMeta {
 
 export function pageMeta(pathname: string): PageMeta {
   if (pathname.startsWith('/todos')) return { eyebrow: 'TASKS', title: '待办' };
+  if (pathname.startsWith('/contacts')) return { eyebrow: 'CONTACTS', title: '通讯录' };
   if (pathname.startsWith('/trace')) return { eyebrow: 'TRACE', title: '全链路回放' };
   if (pathname.startsWith('/accounts')) return { eyebrow: 'ACCOUNTS', title: '平台账号' };
   if (pathname.startsWith('/connect')) return { eyebrow: 'CONNECT', title: '连接账号' };

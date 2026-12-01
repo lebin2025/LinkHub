@@ -142,6 +142,27 @@ export interface ContactDirectory {
 }
 
 /**
+ * 通讯录里的一个人（GET /api/contacts/people）。
+ *
+ * 与会话名录的区别：这是**平台通讯录**里的人，哪怕从来没和你聊过，
+ * 也能拿到 id（飞书 open_id / 钉钉 userId）直接发起首次对话——赛题层次 3。
+ */
+export interface ContactPerson {
+  id: string;
+  name: string;
+  /** 部门 / 组织等附加信息，平台给了才显示 */
+  detail?: string;
+}
+
+export interface ContactPeople {
+  platform: Platform;
+  available: boolean;
+  reason?: string;
+  items: ContactPerson[];
+  source?: string;
+}
+
+/**
  * 「重新生成」结果：完整消息 + 后端当前 LLM 通道结论。
  * 带上 reason 是为了在仍是规则兜底时如实告诉用户原因，而不是弹一句无信息量的提示。
  */
@@ -573,6 +594,11 @@ export interface MessageApi {
    * 前端据此退回「只列已有会话」，不影响发送。
    */
   contacts(platform: Platform): Promise<ContactDirectory>;
+  /**
+   * 通讯录人员检索（层次 3）：按名字在平台通讯录里找人，拿到人员 ID 才能给
+   * 「还没聊过的人」发第一条消息。返回不可用时带中文原因，不假装查无此人。
+   */
+  contactsPeople(platform: Platform, query: string): Promise<ContactPeople>;
 
   // ---- 人工处理动作 / 自动回复 / 看板 ----
   // 全部做成可选方法：旧后端没有这些接口时，入口照常渲染、点按会得到

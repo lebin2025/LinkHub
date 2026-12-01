@@ -192,8 +192,15 @@ export async function send(msg: UnifiedMessage, attachments: OutboundAttachment[
   return sendViaBot(msg, text, payload, attachments);
 }
 
-/** 解析本人身份发送目标：有会话 ID 用 --conversation-id；只有单聊对方时退回 --user */
+/**
+ * 解析本人身份发送目标（三选一的优先级）：
+ *  1. targetUserId —— 从通讯录选人发起的首次对话，**只有 userId 没有会话 ID**；
+ *     这时必须走 --user，否则会把 userId 当成 openConversationId 传给 dws。
+ *  2. conversation.id —— 已有会话（群聊 / 已有单聊）。
+ *  3. 单聊对端的 sender.id —— 回复一条收到的单聊消息。
+ */
 function personalSendTarget(msg: UnifiedMessage): DwsSendTarget {
+  if (msg.targetUserId) return { userId: msg.targetUserId };
   const convId = msg.conversation?.id;
   if (convId) return { conversationId: convId };
   const peer = msg.sender.id;

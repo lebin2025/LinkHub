@@ -247,7 +247,7 @@ test('compose：Mock 模式未传 conversationId 允许模拟发送（mock:demo�
   try {
     await assert.rejects(
       () => fresh.svc.compose({ platform: Platform.FEISHU, text: '真实模式无会话' }),
-      /请在收件箱打开一条消息点「回复」，或填写会话 ID/
+      /请在收件箱打开一条消息点「回复」、从通讯录选择一个人，或填写会话 ID/
     );
   } finally {
     forceMode(Platform.FEISHU, 'mock');

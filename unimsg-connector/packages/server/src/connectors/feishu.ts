@@ -204,7 +204,9 @@ export function receive(raw: unknown): UnifiedMessage {
 
 export function convert(msg: UnifiedMessage): unknown {
   return {
-    receive_id: msg.conversation?.id ?? msg.sender.id,
+    // 按人投递（targetUserId）优先：首次给通讯录里的人发消息时还没有 chat_id，
+    // 用 open_id 作 receive_id，飞书会自己把单聊会话建出来。
+    receive_id: msg.targetUserId ?? msg.conversation?.id ?? msg.sender.id,
     msg_type: 'text',
     content: JSON.stringify({ text: msg.reply ?? msg.body }),
   };
@@ -258,8 +260,10 @@ export async function send(msg: UnifiedMessage, attachments: OutboundAttachment[
   }
   assertRealSendable(Platform.FEISHU);
 
-  const chatId = msg.conversation?.id;
-  if (!chatId) throw new Error('飞书真实发送缺少 conversation.id（需先收到该会话的消息）');
+  // 收件人：通讯录里的人（open_id）优先，其次才是会话 chat_id。
+  // 两者走不同的 receive_id_type，混用会被飞书判成「无效的接收者」。
+  const chatId = msg.targetUserId ?? msg.conversation?.id;
+  if (!chatId) throw new Error('飞书真实发送缺少目标：需要 conversation.id（会话）或 targetUserId（通讯录人员）');
 
   const { token, identity } = await resolveSendToken(msg.sendIdentity);
   const auth = { Authorization: `Bearer ${token}` };

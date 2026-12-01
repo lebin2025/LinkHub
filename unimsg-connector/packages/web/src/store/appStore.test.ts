@@ -107,6 +107,7 @@ describe('AppStore', () => {
       startWechatBridge: async () => Promise.reject(new Error('unused')),
       stopWechatBridge: async () => Promise.reject(new Error('unused')),
       contacts: async (platform) => ({ platform, available: false, items: [] }),
+      contactsPeople: async (platform) => ({ platform, available: false, items: [] }),
       capabilities: async () => [],
       feishuOAuthStart: async () => ({ url: '' }),
       dingtalkPersonalLogin: async () => Promise.reject(new Error('unused')),

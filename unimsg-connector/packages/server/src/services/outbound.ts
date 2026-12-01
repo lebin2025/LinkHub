@@ -178,6 +178,22 @@ export function normalizeCompose(raw: unknown): ComposeRequest {
   const conversationId = typeof v.conversationId === 'string' ? v.conversationId.trim() : '';
   if (conversationId.length > 512) throw new InvalidOutboundRequest('conversationId 最长 512 字符');
 
+  /**
+   * 通讯录里的人员 ID（层次 3：首次给某人发消息）。
+   * 只有飞书 / 钉钉支持「按人投递」；其它平台没有这个语义，传了直接拒，
+   * 免得前端以为选了人就发出去了，实际却落到某个会话里。
+   */
+  const targetUserId = typeof v.targetUserId === 'string' ? v.targetUserId.trim() : '';
+  if (v.targetUserId !== undefined && v.targetUserId !== null && typeof v.targetUserId !== 'string') {
+    throw new InvalidOutboundRequest('targetUserId 必须是字符串（平台人员 ID）');
+  }
+  if (targetUserId) {
+    if (targetUserId.length > 128) throw new InvalidOutboundRequest('targetUserId 最长 128 字符');
+    if (platform !== Platform.FEISHU && platform !== Platform.DINGTALK) {
+      throw new InvalidOutboundRequest('targetUserId 仅适用于飞书 / 钉钉：其它平台没有「按人投递」通道');
+    }
+  }
+
   const conversationType = v.conversationType === 'p2p' || v.conversationType === 'group'
     ? v.conversationType
     : undefined;
@@ -221,6 +237,7 @@ export function normalizeCompose(raw: unknown): ComposeRequest {
     ...(conversationId ? { conversationId } : {}),
     ...(conversationType ? { conversationType } : {}),
     ...(conversationTitle ? { conversationTitle } : {}),
+    ...(targetUserId ? { targetUserId } : {}),
     ...(mailAccount ? { mailAccount } : {}),
     ...(identity ? { identity } : {}),
     ...(todo ? { todo } : {}),

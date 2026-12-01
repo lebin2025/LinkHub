@@ -11458,3 +11458,102 @@ html.vt-morph .detail {
   font-size: 0.75rem;
   color: var(--text-3);
 }
+
+/* ---------------- 通讯录（层次 3：从通讯录找人发第一条消息） ---------------- */
+
+.page--contacts {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.contacts-head {
+  padding: 18px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.contacts-head__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-display);
+  font-size: 1.0625rem;
+  font-weight: 600;
+}
+
+.contacts-head__desc {
+  margin: 0;
+  max-width: 68ch;
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  color: var(--text-2);
+}
+
+.contacts-head__search {
+  width: 100%;
+  max-width: 460px;
+}
+
+.contacts-source {
+  font-size: 0.75rem;
+  color: var(--text-3);
+}
+
+.contacts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.contacts-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+}
+
+.contacts-item__main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.contacts-item__avatar {
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: 600;
+  color: var(--text-1);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.contacts-item__name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 550;
+  font-size: 0.9375rem;
+}
+
+.contacts-item__id {
+  margin-top: 2px;
+  font-size: 0.75rem;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  word-break: break-all;
+}
+
+.contacts-modal__hint {
+  margin: 0 0 10px;
+  font-size: 0.75rem;
+  color: var(--text-3);
+  word-break: break-all;
+}
