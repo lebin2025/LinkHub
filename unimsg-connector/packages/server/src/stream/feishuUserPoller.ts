@@ -217,6 +217,11 @@ export interface PollUserOnceDeps {
   sleep?: (ms: number) => Promise<void>;
   chatLimit: number;
   backfillHours: number;
+  /**
+   * 群聊是否只收 @我。缺省 = 跟随 FEISHU_USER_GROUP_SCOPE
+   * （mention=只收@我 / all=群里全部消息）；单测可显式注入。
+   */
+  onlyMentionMe?: boolean;
   /** 每入库一条回调（日志用） */
   onMessage?: (msg: UnifiedMessage) => void;
   /** 单会话/单请求错误回调（默认 console.warn） */
@@ -239,6 +244,12 @@ export async function pollFeishuUserOnce(deps: PollUserOnceDeps): Promise<PollUs
 
   const token = await deps.getToken();
   const fetchOpts: FeishuUserReceiveOptions = { ...deps.fetchOptions, baseUrl: config.platforms.feishu.baseUrl };
+  /**
+   * 群聊口径：默认只收 @我（会话列表不被闲聊刷满）；
+   * FEISHU_USER_GROUP_SCOPE=all 时收群里全部消息——赛题层次 2 的验证动作
+   * 「把老师拉进群，看到他说话」必须依赖这个口径，否则永远收不到。
+   */
+  const onlyMentionMe = deps.onlyMentionMe ?? config.identity.feishu.groupScope === 'mention';
 
   // 本人 open_id：用于过滤自己发的消息。拿不到时降级为「不过滤 + 告警」（宁可噪音也不误丢）
   const selfInfo = deps.getSelfInfo
@@ -277,7 +288,7 @@ export async function pollFeishuUserOnce(deps: PollUserOnceDeps): Promise<PollUs
           result.alreadySeen += 1;
           continue;
         }
-        const msg = mapFeishuUserMessage(raw, item.chat, deps.state.selfOpenId, { now });
+        const msg = mapFeishuUserMessage(raw, item.chat, deps.state.selfOpenId, { now, onlyMentionMe });
         if (!msg) {
           result.skipped += 1;
           // 自己发的/撤回/系统/未知类型：也算「处理过」，水位照常推进，
@@ -423,7 +434,7 @@ export function startFeishuUserPoller(svc: MessageService): FeishuUserPollerHand
     }
     console.log(
       `[feishu-user] 本人身份轮询已启动：每 ${Math.round(conf.pollMs / 1000)}s 检查最多 ${conf.chatLimit} 个会话`
-      + `（延迟 5–30s；仅本人可见会话；水位文件 ${stateFile}）`,
+      + `（延迟 5–30s；仅本人可见会话；群聊口径 ${conf.groupScope === 'all' ? '全部消息' : '只收@我'}；水位文件 ${stateFile}）`,
     );
     void pollOnce();
     timer = setInterval(() => void pollOnce(), conf.pollMs);

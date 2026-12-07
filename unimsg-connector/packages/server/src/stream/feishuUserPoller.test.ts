@@ -280,3 +280,49 @@ test('pollFeishuUserOnce：取不到 selfOpenId 时跳过过滤但继续收消�
   assert.equal(ingested.length, 1);
   assert.equal(state.selfOpenId, undefined);
 });
+
+/**
+ * 群聊口径：FEISHU_USER_GROUP_SCOPE 决定「群里的普通消息收不收」。
+ *
+ * 这条是赛题层次 2 的验证前提——「把老师拉进群，看到他说话」通常不带 @，
+ * 默认口径（只收@我）下永远收不到。所以两个方向都要钉死：
+ *   - 默认（不传）→ 非 @ 消息被丢弃；
+ *   - onlyMentionMe=false → 非 @ 消息入库。
+ */
+async function pollGroupMessage(onlyMentionMe?: boolean) {
+  const state = emptyState();
+  state.chats.oc_a = 1_000_000;
+  const ingested: UnifiedMessage[] = [];
+  const plain: FeishuUserMessageRaw = { ...rawMsg('om_plain', 1_000_500), mentions: [] };
+  const result = await pollFeishuUserOnce({
+    state,
+    getToken: async () => 'u-token',
+    ingest: async (msg) => {
+      ingested.push(msg);
+      return { duplicate: false };
+    },
+    fetchChats: (async () => ({ chats: [chatA], pages: 1, truncated: false })) as any,
+    fetchMessages: (async () => ({ messages: [plain], pages: 1 })) as any,
+    getSelfInfo: async () => ({ openId: 'ou_self' }),
+    now: () => 2_000_000,
+    chatLimit: 10,
+    backfillHours: 0,
+    ...(onlyMentionMe === undefined ? {} : { onlyMentionMe }),
+  });
+  return { result, ingested };
+}
+
+test('群聊口径：默认只收 @我，群里不带 @ 的消息不入库', async () => {
+  const { result, ingested } = await pollGroupMessage();
+  assert.equal(ingested.length, 0, '默认口径下非 @ 消息必须被丢弃');
+  assert.equal(result.added, 0);
+  assert.equal(result.skipped, 1);
+});
+
+test('群聊口径：onlyMentionMe=false 时群里全部消息入库（层次 2 验证用）', async () => {
+  const { result, ingested } = await pollGroupMessage(false);
+  assert.equal(ingested.length, 1, 'all 口径下不带 @ 的消息也要入库');
+  assert.equal(ingested[0]!.conversation?.type, 'group');
+  assert.equal(ingested[0]!.conversation?.title, '群A');
+  assert.equal(result.added, 1);
+});

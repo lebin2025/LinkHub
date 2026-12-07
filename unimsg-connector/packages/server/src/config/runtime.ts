@@ -996,6 +996,11 @@ export interface FeishuIdentityConfig {
   chatLimit: number;
   /** 首轮回溯小时数：0 = 只立基线不灌历史 */
   backfillHours: number;
+  /**
+   * FEISHU_USER_GROUP_SCOPE：本人身份下群聊收哪些消息。
+   * `mention`（默认）= 只收 @我；`all` = 群里全部消息（演示 / 层次 2 验证用）。
+   */
+  groupScope: 'mention' | 'all';
 }
 
 export interface DingtalkIdentityConfig {
@@ -1119,6 +1124,25 @@ export function parseReceiveToggle(
 }
 
 /**
+ * 飞书本人身份「群聊收哪些消息」：`mention`（默认，只收 @我）/ `all`（群里全部消息）。
+ *
+ * 为什么需要这个开关：用户身份能读到自己所在全部群的普通消息，但默认只收 @我
+ * （否则会话列表会被闲聊刷满）。而赛题层次 2 的验证动作是「把老师拉进群，
+ * 看到他说话」——那通常不带 @，默认口径下根本收不到。演示 / 群消息聚合场景
+ * 需要显式打开 all；不确定写错时回退 mention，绝不因为配置笔误变成「什么都收」。
+ */
+export function parseFeishuGroupScope(
+  raw: string | undefined,
+  warnings: string[] = [],
+): 'mention' | 'all' {
+  const v = (raw ?? '').trim().toLowerCase();
+  if (!v || v === 'mention' || v === 'at' || v === 'at-me') return 'mention';
+  if (v === 'all' || v === 'all-group' || v === 'group') return 'all';
+  warnings.push(`FEISHU_USER_GROUP_SCOPE=${raw} 不是合法值（mention/all），已回退 mention（只收 @我）`);
+  return 'mention';
+}
+
+/**
  * 事件范围解析：逗号/分号/空白分隔，去重保序；非法值警告并忽略；
  * group / sender 需要 dws 目标参数，当前不支持 → 警告并忽略（否则子进程会反复退出重启）；
  * 全部不可用时回退默认（all-direct,at-me），绝不因为配置写错就静默不收消息。
@@ -1209,6 +1233,7 @@ export function resolveIdentityConfig(
         0,
         MAX_FEISHU_USER_BACKFILL_HOURS,
       ),
+      groupScope: parseFeishuGroupScope(env.FEISHU_USER_GROUP_SCOPE, warnings),
     },
     dingtalk: {
       policy: dingtalkPolicy,
