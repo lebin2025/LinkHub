@@ -138,7 +138,7 @@ test('pollFeishuUserOnce：首轮只立基线，不拉历史消息', async () =>
   assert.equal(state.selfOpenId, 'ou_self');
 });
 
-test('pollFeishuUserOnce：增量入库 + 水位推进 + 自己消息/重复/空格跳过', async () => {
+test('pollFeishuUserOnce：增量入库 + 水位推进 + 自己消息照常入库 / 重复 / 空格跳过', async () => {
   const state = emptyState();
   state.chats.oc_a = 1_000_000;
   const ingested: UnifiedMessage[] = [];
@@ -172,13 +172,17 @@ test('pollFeishuUserOnce：增量入库 + 水位推进 + 自己消息/重复/空
   });
   assert.equal(result.fetchedChats, 1);
   assert.equal(result.fetchedMessages, 5);
-  assert.equal(result.added, 2);
+  // om_1 / om_self / om_2 入库；om_dup 重复；空 message_id 跳过。
+  // om_self 的发送者是自己，但**不是本进程回写的回声**（回声登记表为空），
+  // 所以它必须入库——否则用户从手机发的消息永远进不了收件箱。
+  assert.equal(result.added, 3);
   assert.equal(result.duplicates, 1);
-  assert.equal(result.skipped, 2);
-  // 水位推进到本批「处理过的最后一条」：被跳过的自环消息（1_000_500）也算已处理，
+  assert.equal(result.skipped, 1);
+  // 水位推进到本批「处理过的最后一条」：被跳过的空消息也算已处理，
   // 否则它作为最新一条会让每轮都把它重新拉回来（见下面 alreadySeen 用例）。
   assert.equal(state.chats.oc_a, 1_000_500, '水位推进到本批处理过的最后一条（含按规则跳过的）');
   assert.equal(ingested[0]!.receivedAs, 'user');
+  assert.ok(ingested.some((m) => m.externalId === 'om_self'), '自己发的消息应在入库列表里');
 });
 
 test('pollFeishuUserOnce：水位内的消息算「已见过」直接跳过，不重复 ingest（避免每轮 trace/落盘抖动）', async () => {

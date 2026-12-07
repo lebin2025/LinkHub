@@ -14,6 +14,7 @@ import { config } from '../config';
 import { resolveIdentity } from './identity';
 import { listAccounts } from './account';
 import { feishuTokenFileFor, resetFeishuUserAuthCache } from '../connectors/feishuUserAuth';
+import { collectOnboardingDeps } from '../routes/onboarding';
 import { makeTempDir } from '../utils/tempDir';
 
 const dirs: string[] = [];
@@ -105,4 +106,19 @@ test('listAccounts 透传账号：非主人的账号页拿到自己的飞书身�
   const dingtalkOwner = forOwner.find((a) => a.platform === Platform.DINGTALK)!;
   const dingtalkColleague = forColleague.find((a) => a.platform === Platform.DINGTALK)!;
   assert.deepEqual(dingtalkOwner.identity, dingtalkColleague.identity);
+});
+
+test('连接账号页（onboarding）也按账号取飞书视图：新账号没授权就不能显示已就绪', async () => {
+  const legacy = tempFile();
+  config.feishuAuth.tokenFile = legacy;
+  writeActiveToken(legacy);
+  resetFeishuUserAuthCache();
+
+  const ownerDeps = await collectOnboardingDeps();
+  assert.equal(ownerDeps.feishu.view.user.state, 'linked', '主人应显示已连接');
+
+  // 刚注册、从未授权过的账号：必须显示「未连接」，否则用户会以为已经通了
+  const newbieDeps = await collectOnboardingDeps({ feishuAccountId: 'acc-brand-new' });
+  assert.notEqual(newbieDeps.feishu.view.user.state, 'linked');
+  assert.equal(newbieDeps.feishu.view.user.linked, false);
 });

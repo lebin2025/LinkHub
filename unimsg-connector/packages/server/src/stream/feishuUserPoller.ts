@@ -23,6 +23,7 @@ import { Platform, type UnifiedMessage } from '@unimsg/shared';
 import { config } from '../config';
 import { MessageService } from '../services/message';
 import { feishuUserAuth, feishuUserAuthFor, feishuUserStateFileFor } from '../connectors/feishuUserAuth';
+import { isSelfEcho as feishuIsSelfEcho } from '../connectors/feishu';
 import {
   FeishuUserReceiveError,
   fetchChatMessages,
@@ -288,7 +289,12 @@ export async function pollFeishuUserOnce(deps: PollUserOnceDeps): Promise<PollUs
           result.alreadySeen += 1;
           continue;
         }
-        const msg = mapFeishuUserMessage(raw, item.chat, deps.state.selfOpenId, { now, onlyMentionMe });
+        const msg = mapFeishuUserMessage(raw, item.chat, deps.state.selfOpenId, {
+          now,
+          onlyMentionMe,
+          // 只把「LinkHub 自己刚发出的」当回声丢掉；手机上发的消息照常入库
+          isSelfEcho: (r) => feishuIsSelfEcho(r),
+        });
         if (!msg) {
           result.skipped += 1;
           // 自己发的/撤回/系统/未知类型：也算「处理过」，水位照常推进，

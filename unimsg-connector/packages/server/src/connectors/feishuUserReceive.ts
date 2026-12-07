@@ -399,14 +399,22 @@ function postText(content: any): string {
 }
 
 export interface MapFeishuUserMessageOptions {
-  /** 本人 open_id：过滤自己发出的消息（避免自环） */
+  /** 本人 open_id：用于判断群里是否 @ 了我（不再用于丢弃自己发的消息） */
   selfOpenId?: string;
   /**
    * 群聊是否只收「@我」的消息（默认 true）：
    * 用户身份能读到全部群消息，但产品口径是「群里被 @ 才算找我」。
-   * 单测/排障需要看全量群消息时可显式传 false。
    */
   onlyMentionMe?: boolean;
+  /**
+   * 是否为本进程刚发出的消息（自环）。
+   *
+   * 以前这里直接把「发送者 = 我」的消息全丢掉，结果是**你在手机/网页版发的消息
+   * 永远进不了 LinkHub**——统一收件箱看不到自己在别的设备上说的话。
+   * 现在只丢真正由 LinkHub 发出的那些（按平台 message_id 精确匹配），
+   * 别的客户端发的一律正常入库。
+   */
+  isSelfEcho?: (raw: unknown) => boolean;
   /** 单测注入时钟（毫秒） */
   now?: () => number;
 }
@@ -427,11 +435,9 @@ export function mapFeishuUserMessage(
 
   const sender = raw.sender ?? {};
   if (sender.sender_type === 'system') return null;
-  // 自己发的消息：只在 ID 类型明确是 open_id（或未标注）时才按字符串比较，避免跨 ID 空间误判
-  if (selfOpenId && typeof sender.id === 'string' && sender.id) {
-    const idType = typeof sender.id_type === 'string' ? sender.id_type : '';
-    if ((idType === '' || idType === 'open_id') && sender.id === selfOpenId) return null;
-  }
+  // 只丢「本进程刚发出的消息」（自环），不再按发送者身份一刀切：
+  // 你在手机/网页端发的消息属于正常对话，统一收件箱应该看得到。
+  if (opts.isSelfEcho?.(raw)) return null;
 
   const msgType = typeof raw.msg_type === 'string' ? raw.msg_type : 'text';
   const content = safeJson(raw.body?.content);

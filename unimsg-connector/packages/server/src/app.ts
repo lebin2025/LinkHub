@@ -124,7 +124,7 @@ export function createApp(svc: MessageService, options: CreateAppOptions = {}) {
   app.use('/api', apiAuth, messagesRouter(svc)); // Bearer 鉴权
   app.use('/api', apiAuth, feishuOAuthRouter({ ownerId: () => machineOwnerId(svc) })); // Bearer 鉴权：发起飞书用户授权
   app.use('/api', apiAuth, dingtalkPersonalRouter()); // Bearer 鉴权：钉钉本人身份（dws 登录/状态/注销）
-  app.use('/api', apiAuth, onboardingRouter()); // Bearer 鉴权：授权中心/首次使用向导聚合视图
+  app.use('/api', apiAuth, onboardingRouter({ ownerId: () => machineOwnerId(svc) })); // Bearer 鉴权：授权中心/首次使用向导（飞书按当前账号取状态）
   app.use('/api', apiAuth, mailAccountsRouter()); // Bearer 鉴权：邮箱账号运行时导入（个人版）
   // 应用配置里装的是整台机器的平台凭据（App ID/Secret、模式切换）：读可以给所有登录用户
   // （账号页要展示状态），写必须只有机器主人——否则同事登录后能改掉整个部署的飞书应用。

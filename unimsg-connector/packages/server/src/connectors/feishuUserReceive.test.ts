@@ -197,17 +197,35 @@ test('mapFeishuUserMessage：post 富文本 / file / image 映射', () => {
   assert.equal(image!.body, '[图片]');
 });
 
-test('mapFeishuUserMessage：跳过自己发的 / 已撤回 / 系统 / 未知类型', () => {
-  assert.equal(mapFeishuUserMessage(raw({ sender: { id: 'ou_self', id_type: 'open_id', sender_type: 'user' } }), chatP2p, 'ou_self'), null);
+test('mapFeishuUserMessage：自己发的消息保留（手机/网页端也要进收件箱），只丢本进程回写的回声', () => {
+  // 关键行为：发送者是自己 ≠ 回声。你在手机上发的话必须能出现在统一收件箱里。
+  const mine = mapFeishuUserMessage(
+    raw({ sender: { id: 'ou_self', id_type: 'open_id', sender_type: 'user' } }),
+    chatP2p,
+    'ou_self',
+  );
+  assert.ok(mine, '自己发的消息应正常入库');
+  assert.equal(mine!.sender.id, 'ou_self');
+
+  // 只有「LinkHub 刚才发出去的那条」才算回声
+  assert.equal(
+    mapFeishuUserMessage(
+      raw({ sender: { id: 'ou_self', id_type: 'open_id', sender_type: 'user' } }),
+      chatP2p,
+      'ou_self',
+      { isSelfEcho: () => true },
+    ),
+    null,
+    '命中自环登记时丢弃，避免同一条消息入库两次',
+  );
+
   assert.equal(mapFeishuUserMessage(raw({ deleted: true }), chatP2p, 'ou_self'), null);
   assert.equal(mapFeishuUserMessage(raw({ sender: { id: 'sys', sender_type: 'system' } }), chatP2p, 'ou_self'), null);
   assert.equal(mapFeishuUserMessage(raw({ msg_type: 'video_chat' }), chatP2p, 'ou_self'), null);
   // 缺 message_id 也跳过
   assert.equal(mapFeishuUserMessage(raw({ message_id: '' }), chatP2p, 'ou_self'), null);
-  // 拿不到 selfOpenId 时不过滤（宁可噪音也不误丢，由调用方告警）
+  // 不传 isSelfEcho 时不做任何自环过滤（宁可噪音也不误丢）
   assert.ok(mapFeishuUserMessage(raw({ sender: { id: 'ou_self' } }), chatP2p, undefined));
-  // id_type 不是 open_id 时不做字符串比较，避免跨 ID 空间误判
-  assert.ok(mapFeishuUserMessage(raw({ sender: { id: 'ou_self', id_type: 'user_id' } }), chatP2p, 'ou_self'));
 });
 
 test('describeFeishuError：区分缺权限与需重新授权', () => {

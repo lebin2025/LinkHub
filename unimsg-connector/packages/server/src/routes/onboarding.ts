@@ -18,6 +18,7 @@ import { identityChannelsReal, resolveIdentity } from '../services/identity';
 import { buildOnboarding } from '../services/onboarding';
 import { shouldProbeWechatBridge, wechatBridgeStatus } from '../services/wechatBridge';
 import { currentMailAccounts } from '../services/mailAccounts';
+import type { AuthedRequest } from '../middlewares/auth';
 
 /** 飞书未显式配置重定向 URL 时，给个人版一个本机默认值（与 OAuth 路由保持一致的默认） */
 function defaultFeishuRedirectUri(): string {
@@ -26,8 +27,13 @@ function defaultFeishuRedirectUri(): string {
   return `http://127.0.0.1:${config.port}/api/feishu/oauth/callback`;
 }
 
-/** 构造 onboarding 依赖（路由与单测共用；单测可直接替换 buildOnboarding） */
-export async function collectOnboardingDeps() {
+/**
+ * 构造 onboarding 依赖（路由与单测共用；单测可直接替换 buildOnboarding）。
+ *
+ * `feishuAccountId`：飞书身份按**当前登录账号**的授权槽位取（多账号）。
+ * 不传 = 机器主人 / 单用户部署。
+ */
+export async function collectOnboardingDeps(opts: { feishuAccountId?: string } = {}) {
   const client = dingtalkPersonalClient();
   const cached = client.lastKnownStatus();
   // 没有缓存时后台预热（不阻塞本次响应）：下次刷新就能看到 dws 版本/登录态
@@ -40,7 +46,10 @@ export async function collectOnboardingDeps() {
     ...(config.identity.dingtalk.binPathHint ? { pathHint: config.identity.dingtalk.binPathHint } : {}),
   };
   const mail = currentMailAccounts().snapshot();
-  const feishuView = resolveIdentity(Platform.FEISHU);
+  const feishuView = resolveIdentity(
+    Platform.FEISHU,
+    opts.feishuAccountId ? { accountId: opts.feishuAccountId } : {},
+  );
   const dingtalkView = resolveIdentity(Platform.DINGTALK);
   return {
     envFile: (() => {
@@ -80,13 +89,21 @@ export async function collectOnboardingDeps() {
   };
 }
 
-export function onboardingRouter() {
+/**
+ * `deps.ownerId` 用来把「机器主人」和「普通成员」区分开：
+ * 主人看默认槽位的飞书授权，成员看自己的——否则新注册的账号会看到
+ * 「飞书已就绪」，其实他一次都没授权过。
+ */
+export function onboardingRouter(deps: { ownerId?: () => string | undefined } = {}) {
   const r = Router();
 
-  r.get('/onboarding', async (_req: Request, res: Response) => {
+  r.get('/onboarding', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
-      res.json(buildOnboarding(await collectOnboardingDeps()));
+      const caller = (req as AuthedRequest).user;
+      const owner = deps.ownerId?.();
+      const feishuAccountId = caller && caller.id !== owner ? caller.id : undefined;
+      res.json(buildOnboarding(await collectOnboardingDeps({ feishuAccountId })));
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       res.status(500).json({ ok: false, error: `生成连接账号视图失败：${message}` });
