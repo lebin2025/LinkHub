@@ -295,8 +295,9 @@ export async function pollFeishuUserOnce(deps: PollUserOnceDeps): Promise<PollUs
         const msg = mapFeishuUserMessage(raw, item.chat, deps.state.selfOpenId, {
           now,
           onlyMentionMe,
-          // 只把「LinkHub 自己刚发出的」当回声丢掉；手机上发的消息照常入库
-          isSelfEcho: (r) => feishuIsSelfEcho(r),
+          // 只把「本账号自己刚发出的」当回声丢掉；别的账号发出的消息是正常新消息，
+          // 手机上发的消息同理照常入库。
+          isSelfEcho: (r) => feishuIsSelfEcho(r, deps.accountId),
         });
         if (!msg) {
           result.skipped += 1;

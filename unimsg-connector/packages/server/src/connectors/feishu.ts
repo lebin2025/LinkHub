@@ -21,14 +21,23 @@ import { decodeAttachment, describeAttachments } from '../services/outbound';
 /**
  * 自环登记：用户身份发出的消息可能再次触发 im.message.receive_v1（单聊必现）。
  * 用 message_id 精确识别本进程刚发出的消息，只保留有限时间窗口，避免无限增长。
+ *
+ * **必须按账号隔离**：A 账号发出的消息，对 A 是回声（该丢），对 B 是别人的新消息
+ * （该收）。曾经用一张全局表，结果 A 一发消息，B 的轮询也把它当回声丢掉——
+ * 两个账号互相看不到对方在 LinkHub 里发的内容。
  */
 const ECHO_TTL_MS = 10 * 60_000;
 const ECHO_MAX_ENTRIES = 200;
+/** key = `${账号槽位}\u0000${messageId}`；槽位为空 = 默认槽位（机器主人） */
 const recentOutbound = new Map<string, number>();
 
+function echoKey(id: string, account?: string): string {
+  return `${account ?? ''}\u0000${id}`;
+}
+
 function pruneEchoRegistry(now = Date.now()): void {
-  for (const [id, at] of recentOutbound) {
-    if (now - at > ECHO_TTL_MS) recentOutbound.delete(id);
+  for (const [key, at] of recentOutbound) {
+    if (now - at > ECHO_TTL_MS) recentOutbound.delete(key);
   }
   while (recentOutbound.size > ECHO_MAX_ENTRIES) {
     const oldest = recentOutbound.keys().next().value;
@@ -37,10 +46,10 @@ function pruneEchoRegistry(now = Date.now()): void {
   }
 }
 
-function rememberOutboundMessageId(id: string): void {
+export function rememberOutboundMessageId(id: string, account?: string): void {
   const now = Date.now();
   pruneEchoRegistry(now);
-  recentOutbound.set(id, now);
+  recentOutbound.set(echoKey(id, account), now);
 }
 
 /** 单测用：清空自环登记，避免不同用例互相影响 */
@@ -48,15 +57,18 @@ export function resetFeishuEchoRegistry(): void {
   recentOutbound.clear();
 }
 
-/** 入站事件是否为本进程刚以用户身份发出的消息（TTL 窗口内持续命中，平台重投也不会漏） */
-export function isSelfEcho(raw: unknown): boolean {
+/**
+ * 入站事件是否为本进程刚以用户身份发出的消息（TTL 窗口内持续命中，平台重投也不会漏）。
+ * `account` 为本次轮询所属的账号槽位：只认「同一个账号发出的」。
+ */
+export function isSelfEcho(raw: unknown, account?: string): boolean {
   const r = raw as any;
   const event = r?.event ?? r;
   // 机器人事件是 event.message.message_id；飞书用户轮询拿到的是裸 message 对象
   // （message_id 在顶层），两种形态都要能认出「本进程刚发出的消息」。
   const id = event?.message?.message_id ?? event?.message_id ?? r?.message_id;
   if (typeof id !== 'string' || !id) return false;
-  const at = recentOutbound.get(id);
+  const at = recentOutbound.get(echoKey(id, account));
   if (!at) return false;
   // 不删除：平台可能重投同一事件，重复投递仍必须被识别为自环；
   // 条目由 TTL + 数量上限自动淘汰，不会无限增长。
@@ -241,12 +253,15 @@ export function verify(payload: unknown, sig: string): boolean {
   return typeof token === 'string' && token === expected;
 }
 
-/** 发送成功后登记回执：message_id 推入回执列表，并注册自环识别（见 recentOutbound） */
-function pushReceipt(data: any, receipts: string[]): void {
+/**
+ * 发送成功后登记回执：message_id 推入回执列表，并注册自环识别（见 recentOutbound）。
+ * `account` = 本次发送用的账号槽位：只让「发出这条消息的那个账号」认得它是回声。
+ */
+function pushReceipt(data: any, receipts: string[], account?: string): void {
   if (data.data?.message_id) {
     const id = String(data.data.message_id);
     receipts.push(id);
-    rememberOutboundMessageId(id);
+    rememberOutboundMessageId(id, account);
   }
 }
 
@@ -285,7 +300,7 @@ export async function send(
   if (text) {
     const data = await postJson(sendUrl, payload, auth);
     if (data.code !== 0) throw new Error(`飞书文本发送失败: ${data.code} ${data.msg ?? ''}`);
-    pushReceipt(data, receipts);
+    pushReceipt(data, receipts, opts.tokenAccount);
   }
 
   for (const a of attachments) {
@@ -307,7 +322,7 @@ export async function send(
       auth,
     );
     if (data.code !== 0) throw new Error(`飞书文件消息发送失败: ${data.code} ${data.msg ?? ''}`);
-    pushReceipt(data, receipts);
+    pushReceipt(data, receipts, opts.tokenAccount);
   }
 
   return { ok: true, mode: 'real', platformReply: receipts.join(',') || undefined, identity };
