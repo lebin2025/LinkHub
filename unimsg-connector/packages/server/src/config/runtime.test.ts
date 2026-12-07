@@ -486,7 +486,7 @@ test('resolveFeishuScopes：本人接收开启时 OAuth 必须一并申请读消
 test('身份配置默认值：未设置时必须用文档默认值（clampInt 空串 bug 回归）', () => {
   const conf = resolveIdentityConfig({});
   assert.equal(conf.feishu.receive, 'auto');
-  assert.equal(conf.feishu.pollMs, 10_000, 'FEISHU_USER_RECEIVE_SECONDS 默认 10s（用户身份无推送，只能轮询）');
+  assert.equal(conf.feishu.pollMs, 5_000, 'FEISHU_USER_RECEIVE_SECONDS 默认 5s（无推送通道，延迟直接等于间隔）');
   assert.equal(conf.feishu.chatLimit, 20, 'FEISHU_USER_CHAT_LIMIT 默认 20');
   assert.equal(conf.feishu.backfillHours, 0);
   assert.equal(conf.dingtalk.policy, 'auto');
@@ -533,7 +533,7 @@ test('身份配置：显式值 / 0 / 非法值 / 越界分别按契约处理', (
     FEISHU_USER_CHAT_LIMIT: 'x',
     DWS_AUTH_TIMEOUT_MS: 'NaN',
   });
-  assert.equal(bad.feishu.pollMs, 10_000);
+  assert.equal(bad.feishu.pollMs, 5_000);
   assert.equal(bad.feishu.chatLimit, 20);
   assert.equal(bad.dingtalk.authTimeoutMs, 15_000);
 
@@ -622,7 +622,7 @@ test('resolveFeishuScopes：本人接收开启时 OAuth 必须一并申请读消
 test('身份配置默认值：未设置时必须用文档默认值（clampInt 空串 bug 回归）', () => {
   const conf = resolveIdentityConfig({});
   assert.equal(conf.feishu.receive, 'auto');
-  assert.equal(conf.feishu.pollMs, 10_000, 'FEISHU_USER_RECEIVE_SECONDS 默认 10s（用户身份无推送，只能轮询）');
+  assert.equal(conf.feishu.pollMs, 5_000, 'FEISHU_USER_RECEIVE_SECONDS 默认 5s（无推送通道，延迟直接等于间隔）');
   assert.equal(conf.feishu.chatLimit, 20, 'FEISHU_USER_CHAT_LIMIT 默认 20');
   assert.equal(conf.feishu.backfillHours, 0);
   assert.equal(conf.dingtalk.policy, 'auto');
@@ -669,7 +669,7 @@ test('身份配置：显式值 / 0 / 非法值 / 越界分别按契约处理', (
     FEISHU_USER_CHAT_LIMIT: 'x',
     DWS_AUTH_TIMEOUT_MS: 'NaN',
   });
-  assert.equal(bad.feishu.pollMs, 10_000);
+  assert.equal(bad.feishu.pollMs, 5_000);
   assert.equal(bad.feishu.chatLimit, 20);
   assert.equal(bad.dingtalk.authTimeoutMs, 15_000);
 

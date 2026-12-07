@@ -965,13 +965,14 @@ export const FEISHU_IDENTITY_ALIAS_ENV = 'FEISHU_SEND_AS';
 export const DINGTALK_IDENTITY_ENV = 'DINGTALK_IDENTITY';
 
 /**
- * 轮询间隔默认 10 秒。
+ * 轮询间隔默认 5 秒（平台允许的下限）。
  *
- * 为什么不是 20：用户身份**没有推送通道**（飞书只给应用/机器人身份发事件），
- * 只能轮询，端到端延迟 ≈ 间隔 + 一轮拉取耗时。20s 间隔实测体感就是"半分钟才到"。
- * 10s 是延迟与限频之间的折中；想更快可设 5，想省额度可调大。
+ * 用户身份**没有推送通道**（飞书只给应用/机器人身份推事件），只能轮询，
+ * 端到端延迟 ≈ 间隔 + 一轮拉取耗时。20s/10s 的默认值实测体感就是"半分钟才到"，
+ * 统一收件箱里完全不能接受。5s + 并发拉取（见飞书轮询器）能压到 5–8 秒。
+ * 会话特别多、担心限频的部署可显式调大。
  */
-export const DEFAULT_FEISHU_USER_RECEIVE_SECONDS = 10;
+export const DEFAULT_FEISHU_USER_RECEIVE_SECONDS = 5;
 /** 轮询间隔下限：飞书按会话轮询，太快会撞平台限频，也毫无意义（无推送事件） */
 export const MIN_FEISHU_USER_RECEIVE_SECONDS = 5;
 export const DEFAULT_FEISHU_USER_CHAT_LIMIT = 20;

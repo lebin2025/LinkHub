@@ -40,6 +40,13 @@ export const FEISHU_USER_STATE_VERSION = 1;
 /** 请求间最小间隔：飞书按接口 QPS 限流，串行 + 100ms 足够温和 */
 export const REQUEST_GAP_MS = 100;
 /**
+ * 每轮并发拉取的会话数。
+ *
+ * 串行拉 7 个会话 = 7 ×（请求 300–600ms）≈ 3–4 秒，全部加在「多久能收到」上。
+ * 3 路并发把一轮压到 1 秒内；飞书按 QPS 限流，3 路 × 5 秒间隔 ≈ 0.6 请求/秒，远低于阈值。
+ */
+export const FETCH_CONCURRENCY = 3;
+/**
  * 重叠窗口：每轮从「水位 - 2 分钟」开始拉。
  *
  * 为什么不能用水位一刀切：飞书的 create_time 不保证严格按时序到达，
@@ -300,63 +307,74 @@ export async function pollFeishuUserOnce(deps: PollUserOnceDeps): Promise<PollUs
     result.baselined += 1;
   }
 
-  // 2) 增量拉取
-  for (const item of plan.fetch) {
-    if (result.fetchedChats > 0) await sleep(REQUEST_GAP_MS);
-    try {
-      const startTimeSec = Math.floor(item.sinceMs / 1000);
-      const batch = await fetchMessages(token, item.chat.chatId, { ...fetchOpts, startTimeSec });
-      result.fetchedChats += 1;
-      result.fetchedMessages += batch.messages.length;
-      let maxMark = item.sinceMs;
-      for (const raw of batch.messages) {
-        const t = Number(raw.create_time);
-        /**
-         * 已知消息的「安静跳过」：不再按时间比水位（那会永久丢掉时间戳早于水位的晚到消息），
-         * 改为按幂等键查一下是否已入库。命中就只计数，不写 trace、不落盘。
-         */
-        const externalId = typeof raw.message_id === 'string' ? raw.message_id.trim() : '';
-        if (externalId && deps.hasMessage?.(externalId)) {
-          result.alreadySeen += 1;
+  // 2) 增量拉取（并发，别串行——串行 7 个会话就是 3+ 秒，全加在延迟上）
+  const queue = [...plan.fetch];
+  let fatal: unknown;
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      if (fatal) return;
+      const item = queue.shift();
+      if (!item) return;
+      try {
+        const startTimeSec = Math.floor(item.sinceMs / 1000);
+        const batch = await fetchMessages(token, item.chat.chatId, { ...fetchOpts, startTimeSec });
+        result.fetchedChats += 1;
+        result.fetchedMessages += batch.messages.length;
+        let maxMark = item.sinceMs;
+        for (const raw of batch.messages) {
+          const t = Number(raw.create_time);
+          /**
+           * 已知消息的「安静跳过」：不再按时间比水位（那会永久丢掉时间戳早于水位的晚到消息），
+           * 改为按幂等键查一下是否已入库。命中就只计数，不写 trace、不落盘。
+           */
+          const externalId = typeof raw.message_id === 'string' ? raw.message_id.trim() : '';
+          if (externalId && deps.hasMessage?.(externalId)) {
+            result.alreadySeen += 1;
+            if (Number.isFinite(t) && t > maxMark) maxMark = t;
+            continue;
+          }
+          const msg = mapFeishuUserMessage(raw, item.chat, deps.state.selfOpenId, {
+            now,
+            onlyMentionMe,
+            // 只把「本账号自己刚发出的」当回声丢掉；别的账号发出的消息是正常新消息，
+            // 手机上发的消息同理照常入库。
+            isSelfEcho: (r) => feishuIsSelfEcho(r, deps.accountId),
+          });
+          if (!msg) {
+            result.skipped += 1;
+            // 自己发的/撤回/系统/未知类型：也算「处理过」，水位照常推进，
+            // 避免它们恰好是最新一条时每轮都被重新拉回来
+            if (Number.isFinite(t) && t > maxMark) maxMark = t;
+            continue;
+          }
+          const r = await deps.ingest(msg);
+          if (r.duplicate) result.duplicates += 1;
+          else {
+            result.added += 1;
+            deps.onMessage?.(msg);
+          }
           if (Number.isFinite(t) && t > maxMark) maxMark = t;
-          continue;
         }
-        const msg = mapFeishuUserMessage(raw, item.chat, deps.state.selfOpenId, {
-          now,
-          onlyMentionMe,
-          // 只把「本账号自己刚发出的」当回声丢掉；别的账号发出的消息是正常新消息，
-          // 手机上发的消息同理照常入库。
-          isSelfEcho: (r) => feishuIsSelfEcho(r, deps.accountId),
-        });
-        if (!msg) {
-          result.skipped += 1;
-          // 自己发的/撤回/系统/未知类型：也算「处理过」，水位照常推进，
-          // 避免它们恰好是最新一条时每轮都被重新拉回来
-          if (Number.isFinite(t) && t > maxMark) maxMark = t;
-          continue;
+        // 水位推进到本批「处理过的最后一条」（含按规则跳过的）；空批次不动水位。
+        // 新会话必须推到 `now`：否则下一轮会从「回溯窗口」再算一遍并逐步往前漂移。
+        if (item.isNew) deps.state.chats[item.chat.chatId] = Math.max(maxMark, now());
+        else if (maxMark > item.sinceMs) deps.state.chats[item.chat.chatId] = maxMark;
+      } catch (e) {
+        result.failedChats += 1;
+        onError(`会话 ${item.chat.chatId}（${item.chat.name ?? '未命名'}）`, e);
+        if (e instanceof FeishuUserReceiveError && (e.kind === 'permission' || e.kind === 'auth')) {
+          // 权限/授权问题：直接写进身份视图 hint，用户点开账号页就能看到修复方式
+          setFeishuReceiveError(e.message);
+          fatal = e; // 同类错误已无法自愈，本轮直接结束（下一轮会重试）
+          return;
         }
-        const r = await deps.ingest(msg);
-        if (r.duplicate) result.duplicates += 1;
-        else {
-          result.added += 1;
-          deps.onMessage?.(msg);
-        }
-        if (Number.isFinite(t) && t > maxMark) maxMark = t;
-      }
-      // 水位推进到本批「处理过的最后一条」（含按规则跳过的）；空批次不动水位。
-      // 新会话必须推到 `now`：否则下一轮会从「回溯窗口」再算一遍并逐步往前漂移。
-      if (item.isNew) deps.state.chats[item.chat.chatId] = Math.max(maxMark, now());
-      else if (maxMark > item.sinceMs) deps.state.chats[item.chat.chatId] = maxMark;
-    } catch (e) {
-      result.failedChats += 1;
-      onError(`会话 ${item.chat.chatId}（${item.chat.name ?? '未命名'}）`, e);
-      if (e instanceof FeishuUserReceiveError && (e.kind === 'permission' || e.kind === 'auth')) {
-        // 权限/授权问题：直接写进身份视图 hint，用户点开账号页就能看到修复方式
-        setFeishuReceiveError(e.message);
-        throw e; // 同类错误已无法自愈，本轮直接结束（下一轮会重试）
       }
     }
-  }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(FETCH_CONCURRENCY, queue.length) }, () => worker()),
+  );
+  if (fatal) throw fatal;
 
   return result;
 }
