@@ -126,7 +126,11 @@ export function createApp(svc: MessageService, options: CreateAppOptions = {}) {
   app.use('/api', apiAuth, dingtalkPersonalRouter()); // Bearer 鉴权：钉钉本人身份（dws 登录/状态/注销）
   app.use('/api', apiAuth, onboardingRouter()); // Bearer 鉴权：授权中心/首次使用向导聚合视图
   app.use('/api', apiAuth, mailAccountsRouter()); // Bearer 鉴权：邮箱账号运行时导入（个人版）
-  app.use('/api', apiAuth, appConfigRouter()); // Bearer 鉴权：本地应用配置（白号：GUI 填凭据/切模式）
+  // 应用配置里装的是整台机器的平台凭据（App ID/Secret、模式切换）：读可以给所有登录用户
+  // （账号页要展示状态），写必须只有机器主人——否则同事登录后能改掉整个部署的飞书应用。
+  // 守卫必须挂在**具体路由**上（见 appConfigRouter 的 guard 参数）：挂在这一层会让
+  // 任意未匹配的写请求先撞上 403，把「接口不存在」伪装成「你没权限」。
+  app.use('/api', apiAuth, appConfigRouter({ guard: ownerOnly(svc) })); // Bearer 鉴权 + 主人守卫：本地应用配置（GUI 填凭据/切模式）
   app.use('/api', apiAuth, contactsRouter()); // Bearer 鉴权：发送目标名录（会话名，只读）
   // 微信 RPA 操作的是「本机微信窗口」，和平台凭据一样属于机器级能力：
   // 读状态可以给所有登录用户看，但拉取/启停桥只允许机器主人。

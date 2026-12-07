@@ -69,8 +69,15 @@ function hotApplyIdentity(local: LocalConfig, changedKeys: string[]): string[] {
   return applied;
 }
 
-export function appConfigRouter() {
+/**
+ * `guard`：写操作守卫（通常是 ownerOnly）。
+ * 只挂在 PUT 上，不挂在路由挂载层——挂在 `/api` 那一层会让任意未匹配的写请求
+ * 先撞上 403，把「接口不存在」伪装成「你没权限」。GET 不设守卫：
+ * 账号页需要展示已配置/缺失情况，且下发内容本来就脱敏。
+ */
+export function appConfigRouter(opts: { guard?: import('express').RequestHandler } = {}) {
   const r = Router();
+  const guard: import('express').RequestHandler = opts.guard ?? ((_req, _res, next) => next());
 
   r.get('/app-config', (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -88,7 +95,7 @@ export function appConfigRouter() {
     }
   });
 
-  r.put('/app-config', (req: Request, res: Response) => {
+  r.put('/app-config', guard, (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const body = req.body;
     try {
