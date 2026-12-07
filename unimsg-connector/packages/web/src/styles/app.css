@@ -11557,3 +11557,11 @@ html.vt-morph .detail {
   color: var(--text-3);
   word-break: break-all;
 }
+
+/* 入站气泡上方的发送者：群聊里必须能一眼看出「谁说的」 */
+.bubble__sender {
+  font-size: 0.75rem;
+  color: var(--text-3);
+  margin: 0 0 4px 2px;
+  line-height: 1.2;
+}

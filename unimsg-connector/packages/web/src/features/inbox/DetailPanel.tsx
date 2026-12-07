@@ -72,6 +72,26 @@ function isOut(m: UnifiedMessage): boolean {
   return m.direction === 'out';
 }
 
+/**
+ * 入站气泡上方的「谁说的」文案。
+ *
+ * 飞书用户身份轮询只能拿到发送者的 open_id（`ou_…`），没有姓名——
+ * 直接把它当名字显示既丑又认不出人。这里做两件事：
+ *  - 是 ID 形态 → 显示「飞书用户 · 末 6 位」，让人至少能区分不同的人；
+ *  - 是真名字 → 原样显示。
+ * 宁可显示一个可辨认的占位，也不要什么都不显示（以前什么都不显示，
+ * 加上下方误标的「本人」，会让人以为对方的消息没收到）。
+ */
+function senderLabel(m: UnifiedMessage): string {
+  const raw = (m.sender?.name ?? '').trim();
+  const id = (m.sender?.id ?? '').trim();
+  const looksLikeId = /^(ou_|on_|u_|cli_)/.test(raw) || raw === id;
+  if (raw && !looksLikeId) return raw;
+  const tail = (id || raw).slice(-6);
+  if (!tail) return '未知发送者';
+  return m.platform === 'feishu' ? `飞书用户 · ${tail}` : `用户 · ${tail}`;
+}
+
 /** 右键菜单里的优先级顺序：与顶部胶囊保持一致 */
 const PRIORITY_ORDER: Priority[] = ['urgent', 'normal', 'low'];
 
@@ -929,6 +949,12 @@ export function DetailPanel({
           >
             <AvatarBadge name={m.sender.name} platform={m.platform} size={30} />
             <div className="bubble-wrap">
+              {/*
+                群聊必须显示「谁说的」：这里以前什么都不显示，
+                而下方又把「以本人身份收到」渲染成「本人」标签，
+                结果每个别人发的消息都标着「本人」，看起来像"没收到对方的消息"。
+              */}
+              <div className="bubble__sender">{senderLabel(m)}</div>
               <div className="bubble" aria-label="原始消息内容">
                 <div className="message-body">{m.body}</div>
 
@@ -943,7 +969,7 @@ export function DetailPanel({
                 )}
                 <MessagePriorityChip message={m} />
                 {m.dueAt && <span className="chip chip--type">截止 {formatDateTime(m.dueAt)}</span>}
-                {m.receivedAs && <IdentityTag role={m.receivedAs} action="receive" short />}
+                {m.receivedAs === 'bot' && <IdentityTag role="bot" action="receive" short />}
                 <button
                   type="button"
                   className="bubble__reply-btn"
