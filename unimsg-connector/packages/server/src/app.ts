@@ -28,7 +28,7 @@ import { diagnosticsRouter } from './routes/diagnostics';
 import { doctorRouter, type DoctorRouterDeps } from './routes/doctor';
 import type { AutoRuleStore } from './services/autoReply';
 import type { StatsSource } from './services/stats';
-import { apiAuth, ownerOnly } from './middlewares/auth';
+import { apiAuth, machineOwnerId, ownerOnly } from './middlewares/auth';
 import { config } from './config';
 
 /**
@@ -118,11 +118,11 @@ export function createApp(svc: MessageService, options: CreateAppOptions = {}) {
 
   app.use('/api', healthRouter(svc)); // 公共
   app.use('/api', webhookRouter(svc)); // 平台验签
-  app.use('/api', feishuOAuthCallbackRouter()); // 公共 OAuth 回调（浏览器跳转，无 Bearer）
+  app.use('/api', feishuOAuthCallbackRouter({ ownerId: () => machineOwnerId(svc) })); // 公共 OAuth 回调（浏览器跳转，无 Bearer）
   // 必须挂在任何 apiAuth 之前：否则「先有令牌才能登录」成死循环
   app.use('/api', authRouter(svc)); // 公共：注册/登录/当前用户/登出
   app.use('/api', apiAuth, messagesRouter(svc)); // Bearer 鉴权
-  app.use('/api', apiAuth, feishuOAuthRouter()); // Bearer 鉴权：发起飞书用户授权
+  app.use('/api', apiAuth, feishuOAuthRouter({ ownerId: () => machineOwnerId(svc) })); // Bearer 鉴权：发起飞书用户授权
   app.use('/api', apiAuth, dingtalkPersonalRouter()); // Bearer 鉴权：钉钉本人身份（dws 登录/状态/注销）
   app.use('/api', apiAuth, onboardingRouter()); // Bearer 鉴权：授权中心/首次使用向导聚合视图
   app.use('/api', apiAuth, mailAccountsRouter()); // Bearer 鉴权：邮箱账号运行时导入（个人版）

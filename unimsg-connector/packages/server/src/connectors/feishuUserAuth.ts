@@ -12,7 +12,7 @@ import { randomBytes } from 'node:crypto';
 import {
   chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync,
 } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { config } from '../config';
 import type { FeishuSendAs } from '../config/runtime';
 
@@ -468,17 +468,50 @@ export class FeishuUserAuth {
 }
 
 // ---------------------------------------------------------------------------
+// 令牌文件定位：按 LinkHub 账号隔离
+// ---------------------------------------------------------------------------
+
+/**
+ * 某个账号的飞书令牌文件路径。
+ *
+ * 两种槽位：
+ *  - **默认槽位**（`accountId` 为空）= 机器主人 / 单用户部署，沿用旧路径
+ *    `.feishu-user-token.json`，存量部署零迁移；
+ *  - **账号槽位** = 同目录下 `feishu-users/<sanitized-id>/token.json`，
+ *    让同一台机器上的多个用户各自持有自己的飞书授权。
+ *
+ * 为什么必须先有这一层：以前整个进程只有一个令牌文件，等于「一台机器只能是
+ * 一个飞书用户」，多用户产品从存储层就做不出来。
+ *
+ * ID 会被用作目录名，所以要白名单化（去掉 `/`、`..` 之类），并限制长度。
+ */
+export function feishuTokenFileFor(baseTokenFile: string, accountId?: string): string {
+  if (!accountId) return baseTokenFile;
+  // 只保留字母数字与 _-：点号也去掉，避免 `..`、隐藏目录之类落在路径里
+  const safe = accountId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64) || 'account';
+  return join(dirname(baseTokenFile), 'feishu-users', safe, 'token.json');
+}
+
+// ---------------------------------------------------------------------------
 // 生产单例：配置变化时自动重建；单测可直接 new FeishuUserAuth
 // ---------------------------------------------------------------------------
 
-let cached: { key: string; auth: FeishuUserAuth } | undefined;
+/** 按槽位缓存：key 里带账号，避免 A 账号的授权实例被 B 账号复用 */
+const cached = new Map<string, { key: string; auth: FeishuUserAuth }>();
 
-export function feishuUserAuth(): FeishuUserAuth {
+/**
+ * 取某个 LinkHub 账号的飞书授权实例。
+ *
+ * 不传 `accountId` = 默认槽位（机器主人）。传了就落到该账号自己的令牌文件，
+ * 各账号的授权状态、续期、失效互不影响。
+ */
+export function feishuUserAuthFor(accountId?: string): FeishuUserAuth {
+  const slot = accountId ? `account:${accountId}` : 'default';
   const opts: FeishuUserAuthOptions = {
     appId: config.platforms.feishu.appId,
     appSecret: config.platforms.feishu.appSecret,
     accountsBaseUrl: config.feishuAuth.accountsBaseUrl,
-    tokenFile: config.feishuAuth.tokenFile,
+    tokenFile: feishuTokenFileFor(config.feishuAuth.tokenFile, accountId),
     redirectUri: config.feishuAuth.redirectUri,
     scopes: config.feishuAuth.scopes,
     sendAs: config.feishuAuth.sendAs,
@@ -487,11 +520,21 @@ export function feishuUserAuth(): FeishuUserAuth {
     opts.appId, opts.appSecret, opts.accountsBaseUrl, opts.tokenFile,
     opts.redirectUri, opts.scopes, opts.sendAs,
   ]);
-  if (!cached || cached.key !== key) cached = { key, auth: new FeishuUserAuth(opts) };
-  return cached.auth;
+  const hit = cached.get(slot);
+  if (!hit || hit.key !== key) {
+    const entry = { key, auth: new FeishuUserAuth(opts) };
+    cached.set(slot, entry);
+    return entry.auth;
+  }
+  return hit.auth;
+}
+
+/** 默认槽位（机器主人）——发送 / 轮询 / 账号页使用的就是这一份 */
+export function feishuUserAuth(): FeishuUserAuth {
+  return feishuUserAuthFor();
 }
 
 /** 单测/热更新用：清掉单例缓存 */
 export function resetFeishuUserAuthCache(): void {
-  cached = undefined;
+  cached.clear();
 }

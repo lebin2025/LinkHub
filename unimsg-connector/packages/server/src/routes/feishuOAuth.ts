@@ -8,32 +8,44 @@
  */
 import { randomBytes } from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
-import { feishuUserAuth, type FeishuUserTokenStatus } from '../connectors/feishuUserAuth';
+import {
+  feishuUserAuth, feishuUserAuthFor, type FeishuUserTokenStatus,
+} from '../connectors/feishuUserAuth';
 import { config } from '../config';
 import { reconcileIdentityChannels } from '../services/identityChannels';
+import type { AuthedRequest } from '../middlewares/auth';
 
 const STATE_TTL_MS = 10 * 60_000;
-const pendingStates = new Map<string, number>();
+/**
+ * 进行中的授权：state → 过期时间 + **发起授权的 LinkHub 账号**。
+ *
+ * 账号必须跟着 state 走：回调是浏览器跳转、不带 Bearer，只能靠 state 还原
+ * 「这是谁在授权」。以前 state 只有一个过期时间戳，等于所有授权都写到同一个
+ * 全局令牌文件里——多用户产品从这一步就不可能成立。
+ */
+const pendingStates = new Map<string, { expiresAt: number; accountId?: string }>();
 
 function pruneStates(now = Date.now()): void {
-  for (const [state, expiresAt] of pendingStates) {
-    if (expiresAt <= now) pendingStates.delete(state);
+  for (const [state, entry] of pendingStates) {
+    if (entry.expiresAt <= now) pendingStates.delete(state);
   }
 }
 
-function issueState(): string {
+function issueState(accountId?: string): string {
   const now = Date.now();
   pruneStates(now);
   const state = randomBytes(24).toString('base64url');
-  pendingStates.set(state, now + STATE_TTL_MS);
+  pendingStates.set(state, { expiresAt: now + STATE_TTL_MS, ...(accountId ? { accountId } : {}) });
   return state;
 }
 
-function consumeState(state: string): boolean {
+/** 消费 state，返回它绑定的账号（一次性；过期/不存在返回 undefined） */
+function consumeState(state: string): { accountId?: string } | undefined {
   pruneStates();
-  const expiresAt = pendingStates.get(state);
+  const entry = pendingStates.get(state);
   pendingStates.delete(state);
-  return Boolean(expiresAt && expiresAt > Date.now());
+  if (!entry || entry.expiresAt <= Date.now()) return undefined;
+  return { ...(entry.accountId ? { accountId: entry.accountId } : {}) };
 }
 
 /** 单测用：清空进行中的授权 state */
@@ -129,8 +141,15 @@ function sendHtml(res: Response, statusCode: number, html: string): void {
   res.status(statusCode).type('html').send(html);
 }
 
-/** 公共回调路由：必须挂在 apiAuth 之前（浏览器跳转带不了 Bearer） */
-export function feishuOAuthCallbackRouter(): Router {
+/**
+ * 公共回调路由：必须挂在 apiAuth 之前（浏览器跳转带不了 Bearer）。
+ *
+ * `deps.ownerId` 用来判断「这次授权是不是机器主人的」：机器主人沿用默认令牌槽位
+ * （存量部署零迁移），其它账号各写各的目录。
+ */
+export function feishuOAuthCallbackRouter(
+  deps: { ownerId?: () => string | undefined } = {},
+): Router {
   const r = Router();
 
   r.get('/feishu/oauth/callback', async (req: Request, res: Response) => {
@@ -147,7 +166,8 @@ export function feishuOAuthCallbackRouter(): Router {
     }
 
     const state = queryString(req.query.state);
-    if (!state || !consumeState(state)) {
+    const pending = state ? consumeState(state) : undefined;
+    if (!pending) {
       sendHtml(res, 400, failurePage(
         '授权状态无效或已过期',
         '本次授权链接已失效（有效期 10 分钟，且只能使用一次）。',
@@ -167,11 +187,13 @@ export function feishuOAuthCallbackRouter(): Router {
     }
 
     try {
-      const status = await feishuUserAuth().exchange(code);
+      const status = await feishuUserAuthFor(pending.accountId).exchange(code);
       sendHtml(res, 200, successPage(status));
       // ④ 运行中完成授权后自动启动本人身份接收通道（无需重启后端）
       reconcileIdentityChannels('飞书授权完成');
-      console.log('[feishu-oauth] 用户身份授权成功（令牌已落盘）');
+      console.log(
+        `[feishu-oauth] 用户身份授权成功（令牌已落盘${pending.accountId ? `，账号槽位 ${pending.accountId}` : '，默认槽位'}）`,
+      );
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       // 只记录错误摘要，绝不记录 code / token
@@ -183,11 +205,13 @@ export function feishuOAuthCallbackRouter(): Router {
   return r;
 }
 
-/** 受 Bearer 保护的授权启动路由 */
-export function feishuOAuthRouter(): Router {
+/** 受 Bearer 保护的授权启动路由：把「谁在授权」写进 state */
+export function feishuOAuthRouter(
+  deps: { ownerId?: () => string | undefined } = {},
+): Router {
   const r = Router();
 
-  r.post('/feishu/oauth/start', (_req: Request, res: Response) => {
+  r.post('/feishu/oauth/start', (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const auth = feishuUserAuth();
     if (!auth.canAuthorize()) {
@@ -197,7 +221,11 @@ export function feishuOAuthRouter(): Router {
       });
       return;
     }
-    const state = issueState();
+    // 机器主人 → 默认槽位（undefined）；其他账号 → 自己的槽位
+    const caller = (req as AuthedRequest).user;
+    const owner = deps.ownerId?.();
+    const accountId = caller && caller.id !== owner ? caller.id : undefined;
+    const state = issueState(accountId);
     res.json({
       ok: true,
       data: {
