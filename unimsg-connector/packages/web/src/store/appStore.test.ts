@@ -30,6 +30,24 @@ describe('回复身份：选了就要一路传到服务端', () => {
 });
 
 describe('AppStore', () => {
+  it('兜底对账：页面可见时定期静默重拉，WS 断链也不会让界面停住', async () => {
+    vi.useFakeTimers();
+    try {
+      const { store, api } = makeStore();
+      const listSpy = vi.spyOn(api, 'list');
+      await store.init();
+      const before = listSpy.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(listSpy.mock.calls.length).toBe(before + 1);
+      store.dispose();
+      // dispose 之后定时器要停：再走 15 秒不会多拉一次
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(listSpy.mock.calls.length).toBe(before + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('初始化后加载消息、账号与健康指标', async () => {
     const { store } = makeStore();
     await store.init();

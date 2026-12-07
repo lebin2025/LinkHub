@@ -145,6 +145,12 @@ export class AppStore {
   private listeners = new Set<() => void>();
   private offRealtime?: () => void;
   private offStatus?: () => void;
+  /**
+   * 兜底对账定时器：WebSocket 再稳也可能漏（半开断链、休眠唤醒、服务端重启）。
+   * 页面可见时每 15 秒静默重拉一次列表，保证「最迟 15 秒能看到新消息」，
+   * 而不是像以前那样必须手动刷新。
+   */
+  private syncTimer?: ReturnType<typeof setInterval>;
 
   constructor(
     private api: MessageApi,
@@ -188,9 +194,34 @@ export class AppStore {
     } catch (e) {
       this.set({ loading: false, error: e instanceof Error ? e.message : '加载失败' });
     }
+    this.startSyncTimer();
+  }
+
+  /**
+   * 启动兜底对账：页面可见时定期静默重拉。
+   *
+   * 为什么必须有：WebSocket 只是「锦上添花」，一旦半开断链（浏览器不退避、
+   * 服务端看不到 close），推来的消息就全静默丢失，界面会停在某一刻再也不动——
+   * 实测就是这样：一个窗口停在 23:56，后面所有消息都要手动刷新才出来。
+   */
+  private startSyncTimer(): void {
+    if (this.syncTimer !== undefined) return;
+    const visible = (): boolean =>
+      typeof document === 'undefined' || document.visibilityState !== 'hidden';
+    this.syncTimer = setInterval(() => {
+      if (!visible()) return;
+      if (!this.state.initialized) return;
+      void this.reload();
+    }, 15_000);
+    // Node 单测环境别把进程吊住
+    (this.syncTimer as unknown as { unref?: () => void }).unref?.();
   }
 
   dispose(): void {
+    if (this.syncTimer !== undefined) {
+      clearInterval(this.syncTimer);
+      this.syncTimer = undefined;
+    }
     this.offRealtime?.();
     this.offStatus?.();
     this.realtime.close();
@@ -569,6 +600,7 @@ export class AppStore {
       void this.reload();
       return;
     }
+    // 连接建立/重连的补拉由 subscribeStatus 负责（那里能区分「首次连接」与「断线恢复」）
     if (!event.data) return;
     // 数据隔离：别人的消息不推进来的收件箱（部署令牌 / 未登录时不过滤）
     const ownerId = (event.data as { ownerId?: string }).ownerId;
