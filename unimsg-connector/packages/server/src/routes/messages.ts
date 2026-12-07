@@ -53,8 +53,16 @@ export function messagesRouter(svc: MessageService) {
     return user ? { userId: user.id } : undefined;
   };
 
-  r.get('/accounts', (_req, res) => {
-    res.json({ ok: true, data: listAccounts() });
+  r.get('/accounts', (req, res) => {
+    /**
+     * 飞书身份按**当前登录用户**的授权槽位显示：
+     * 机器主人看默认槽位（存量部署不变），其他账号看自己的——
+     * 否则第二个用户会看到「主人已连接」，以为自己也连上了。
+     */
+    const caller = (req as AuthedRequest).user;
+    const owner = machineOwnerId(svc);
+    const feishuAccountId = caller && caller.id !== owner ? caller.id : undefined;
+    res.json({ ok: true, data: listAccounts({ feishuAccountId }) });
   });
 
   // 全链路回放：消息 + 闭环日志

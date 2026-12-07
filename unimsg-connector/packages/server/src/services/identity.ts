@@ -18,7 +18,7 @@ import {
   type UserIdentityStatus,
 } from '@unimsg/shared';
 import { config, MODE_ENV_KEYS, modeOf, runtimeOf } from '../config';
-import { feishuUserAuth } from '../connectors/feishuUserAuth';
+import { feishuUserAuth, feishuUserAuthFor } from '../connectors/feishuUserAuth';
 import { dingtalkPersonalClient } from '../connectors/dingtalkPersonal';
 import { peekSelfUserInfo } from '../connectors/feishuUserReceive';
 
@@ -90,12 +90,20 @@ export function getFeishuReceiveError(): string | undefined {
   return feishuReceiveError;
 }
 
-export function feishuUserIdentity(): UserIdentityStatus {
-  const auth = feishuUserAuth();
+/**
+ * 飞书本人身份状态。
+ *
+ * `accountId` 不传 = 机器主人那一份（默认槽位，单用户部署就是它）。
+ * 传了 = 该 LinkHub 账号自己的授权状态——多账号页面必须看自己的，
+ * 否则第二个用户会看到「主人已连接」，以为自己也连上了。
+ */
+export function feishuUserIdentity(accountId?: string): UserIdentityStatus {
+  const auth = feishuUserAuthFor(accountId);
   const st = auth.status();
   const conf = config.identity.feishu;
   const canLink = auth.canAuthorize();
-  const self = peekSelfUserInfo();
+  // 本人昵称缓存是默认槽位的（全局一份），账号槽位不拿它冒充
+  const self = accountId ? undefined : peekSelfUserInfo();
 
   let state: UserIdentityStatus['state'];
   if (st.state === 'active' || st.state === 'refreshable') state = 'linked';
@@ -294,13 +302,23 @@ function inapplicableView(platform: Platform): PlatformIdentityView {
   };
 }
 
-/** 一个平台的完整身份视图（/api/accounts、启动日志、doctor 共用） */
-export function resolveIdentity(platform: Platform): PlatformIdentityView {
+/**
+ * 一个平台的完整身份视图（/api/accounts、启动日志、doctor 共用）。
+ *
+ * `opts.accountId`：按某个 LinkHub 账号的授权来看飞书状态（多账号页面用）。
+ * 不传 = 机器主人 / 单用户部署，行为与以前一致。
+ */
+export function resolveIdentity(
+  platform: Platform,
+  opts: { accountId?: string } = {},
+): PlatformIdentityView {
   if (!isIdentityPlatform(platform)) return inapplicableView(platform);
 
   const rt = runtimeOf(platform);
   const realChannels = identityChannelsReal(platform);
-  const user = platform === Platform.FEISHU ? feishuUserIdentity() : dingtalkUserIdentity();
+  const user = platform === Platform.FEISHU
+    ? feishuUserIdentity(opts?.accountId)
+    : dingtalkUserIdentity();
   const conf = platform === Platform.FEISHU ? config.identity.feishu : config.identity.dingtalk;
   const policy = conf.policy;
   const linked = user.linked;

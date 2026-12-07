@@ -1,0 +1,108 @@
+/**
+ * 账号页按「当前登录用户」显示飞书身份。
+ *
+ * 多账号场景下，如果账号页永远显示机器主人那一份状态，第二个用户会看到
+ * 「本人已连接」——他既没有授权过，也发不出消息，但界面告诉他一切正常。
+ * 这比不显示更糟：它会让人以为问题出在别处。
+ */
+import { test, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { Platform } from '@unimsg/shared';
+import { config } from '../config';
+import { resolveIdentity } from './identity';
+import { listAccounts } from './account';
+import { feishuTokenFileFor, resetFeishuUserAuthCache } from '../connectors/feishuUserAuth';
+import { makeTempDir } from '../utils/tempDir';
+
+const dirs: string[] = [];
+const original = {
+  tokenFile: config.feishuAuth.tokenFile,
+  policy: config.identity.feishu.policy,
+  runtime: { ...config.runtime[Platform.FEISHU] },
+};
+
+function tempFile(): string {
+  const dir = makeTempDir('linkhub-identity-acct-');
+  dirs.push(dir);
+  return join(dir, 'feishu-token.json');
+}
+
+/** 写一份「当前有效」的令牌（机器主人已授权） */
+function writeActiveToken(file: string): void {
+  mkdirSync(dirname(file), { recursive: true });
+  const now = Date.now();
+  writeFileSync(file, JSON.stringify({
+    appId: config.platforms.feishu.appId,
+    accessToken: 'u-secret',
+    refreshToken: 'r-secret',
+    accessExpiresAt: now + 3_600_000,
+    refreshExpiresAt: now + 86_400_000,
+    authorizedAt: new Date(now).toISOString(),
+  }), 'utf8');
+}
+
+beforeEach(() => {
+  // 真实模式才谈得上「本人身份」
+  Object.assign(config.runtime[Platform.FEISHU], { mode: 'real', policy: 'real', configured: true });
+  config.identity.feishu.policy = 'auto';
+  resetFeishuUserAuthCache();
+});
+
+after(() => {
+  config.feishuAuth.tokenFile = original.tokenFile;
+  config.identity.feishu.policy = original.policy;
+  Object.assign(config.runtime[Platform.FEISHU], original.runtime);
+  resetFeishuUserAuthCache();
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+test('默认视图看到主人的授权；账号视图看到自己的（未授权 → 不显示已连接）', () => {
+  const legacy = tempFile();
+  config.feishuAuth.tokenFile = legacy;
+  writeActiveToken(legacy);
+  resetFeishuUserAuthCache();
+
+  const owner = resolveIdentity(Platform.FEISHU);
+  assert.equal(owner.user.state, 'linked', '机器主人应显示已连接');
+
+  const colleague = resolveIdentity(Platform.FEISHU, { accountId: 'acc-colleague' });
+  assert.notEqual(colleague.user.state, 'linked', '没授权过的账号不能显示已连接');
+  assert.equal(colleague.user.linked, false);
+  // 提示要能指导他去授权，而不是让他以为哪里坏了
+  assert.ok(colleague.user.hint.length > 0);
+});
+
+test('账号自己授权后，账号视图显示已连接（与主人互不影响）', () => {
+  const legacy = tempFile();
+  config.feishuAuth.tokenFile = legacy;
+  writeActiveToken(legacy);
+  writeActiveToken(feishuTokenFileFor(legacy, 'acc-colleague'));
+  resetFeishuUserAuthCache();
+
+  const colleague = resolveIdentity(Platform.FEISHU, { accountId: 'acc-colleague' });
+  assert.equal(colleague.user.state, 'linked');
+  // 主人的状态不受影响
+  assert.equal(resolveIdentity(Platform.FEISHU).user.state, 'linked');
+});
+
+test('listAccounts 透传账号：非主人的账号页拿到自己的飞书身份', () => {
+  const legacy = tempFile();
+  config.feishuAuth.tokenFile = legacy;
+  writeActiveToken(legacy);
+  resetFeishuUserAuthCache();
+
+  const forOwner = listAccounts();
+  const feishuOwner = forOwner.find((a) => a.platform === Platform.FEISHU)!;
+  assert.equal(feishuOwner.identity?.user.state, 'linked');
+
+  const forColleague = listAccounts({ feishuAccountId: 'acc-colleague' });
+  const feishuColleague = forColleague.find((a) => a.platform === Platform.FEISHU)!;
+  assert.notEqual(feishuColleague.identity?.user.state, 'linked');
+
+  // 其它平台（钉钉/邮箱/微信）不受影响
+  const dingtalkOwner = forOwner.find((a) => a.platform === Platform.DINGTALK)!;
+  const dingtalkColleague = forColleague.find((a) => a.platform === Platform.DINGTALK)!;
+  assert.deepEqual(dingtalkOwner.identity, dingtalkColleague.identity);
+});

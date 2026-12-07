@@ -64,7 +64,13 @@ export function maskAddress(address: string): string {
   return `${name.slice(0, 1)}${'*'.repeat(Math.max(2, Math.min(6, name.length - 1)))}${domain}`;
 }
 
-export function listAccounts(): AccountView[] {
+/**
+ * 账号页数据。
+ *
+ * `opts.feishuAccountId`：按哪个 LinkHub 账号的授权来看飞书身份（多账号）。
+ * 不传 = 机器主人 / 单用户部署（默认槽位），行为与以前一致。
+ */
+export function listAccounts(opts: { feishuAccountId?: string } = {}): AccountView[] {
   return Object.values(Platform).map((platform) => {
     const r = config.runtime[platform];
     const view: AccountView = {
@@ -81,7 +87,13 @@ export function listAccounts(): AccountView[] {
     };
     // 飞书 / 钉钉：统一下发身份视图（本人 / 机器人 / 模拟）
     if (platform === Platform.FEISHU || platform === Platform.DINGTALK) {
-      view.identity = resolveIdentity(platform);
+      // 飞书按「当前登录用户」的授权槽位；钉钉本人身份是机器级的（dws 单登录），不受影响
+      view.identity = resolveIdentity(
+        platform,
+        platform === Platform.FEISHU && opts.feishuAccountId
+          ? { accountId: opts.feishuAccountId }
+          : {},
+      );
     }
     if (platform === Platform.MAIL) {
       const mailStore = peekMailAccounts();
