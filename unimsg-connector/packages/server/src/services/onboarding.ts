@@ -82,6 +82,11 @@ export interface OnboardingDeps {
   now?: () => number;
   startedAt?: string;
   envFile?: { path: string; mtime: string } | null;
+  /**
+   * 当前是「普通成员」的视图：钉钉/微信/邮箱是机器级共享连接，
+   * 成员既用不了也不该看到「已就绪」，必须如实标成不可用。
+   */
+  memberView?: boolean;
   mail: {
     accounts: MaskedMailAccount[];
     filePath: string;
@@ -191,6 +196,18 @@ export function dingtalkAdminChecklist(loginCommand?: string): string {
 }
 
 function mailStep(deps: OnboardingDeps): OnboardingStep {
+  // 机器级连接：邮箱账号文件是整机共享的，普通成员看不到也用不了
+  if (deps.memberView) {
+    return {
+      id: 'mail',
+      label: '邮箱',
+      state: 'needs_admin',
+      summary: '邮箱账号由「机器主人」维护，你的账号目前无法使用邮箱',
+      hints: ['如需用自己的邮箱收发，请让机器主人在账号页添加；或等邮箱支持按账号添加后再试。'],
+      actions: [],
+      detail: {},
+    } as OnboardingStep;
+  }
   const { accounts, mode } = deps.mail;
   const envCount = accounts.filter((a) => a.source === 'env').length;
   const verified = accounts.filter((a) => a.verified);
@@ -296,6 +313,18 @@ function mailStep(deps: OnboardingDeps): OnboardingStep {
 }
 
 function dingtalkStep(deps: OnboardingDeps): OnboardingStep {
+  // 机器级连接：普通成员用不了，如实标注，绝不显示「已连接」
+  if (deps.memberView) {
+    return {
+      id: 'dingtalk',
+      label: '钉钉',
+      state: 'needs_admin',
+      summary: '钉钉是整机单登录（dws），由「机器主人」持有，你的账号无法使用',
+      hints: ['如需使用钉钉本人身份，请用机器主人账号操作。'],
+      actions: [],
+      detail: {},
+    } as OnboardingStep;
+  }
   const { view, runtime, dws } = deps.dingtalk;
   const real = deps.dingtalk.identityChannelsReal;
   const dwsMissing = !dws.available;
@@ -644,6 +673,18 @@ function feishuStep(deps: OnboardingDeps): OnboardingStep {
 }
 
 function wechatStep(deps: OnboardingDeps): OnboardingStep {
+  // 微信 RPA 操作的是本机微信窗口：机器级资源，成员用不了
+  if (deps.memberView) {
+    return {
+      id: 'wechat',
+      label: '微信',
+      state: 'needs_admin',
+      summary: '微信 RPA 操作的是这台电脑上的微信客户端，由「机器主人」持有',
+      hints: ['如需使用微信通道，请用机器主人账号操作。'],
+      actions: [],
+      detail: {},
+    } as OnboardingStep;
+  }
   const { runtime, bridge } = deps.wechat;
   const detail = {
     missing: runtime.missing,

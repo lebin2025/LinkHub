@@ -213,6 +213,8 @@ export interface PollUserOnceDeps {
   fetchChats?: typeof fetchUserChats;
   fetchMessages?: typeof fetchChatMessages;
   getSelfInfo?: (token: string) => Promise<FeishuSelfUserInfo | undefined>;
+  /** 本次轮询属于哪个 LinkHub 账号；不传 = 默认槽位（机器主人） */
+  accountId?: string;
   fetchOptions?: FeishuUserReceiveOptions;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -252,10 +254,11 @@ export async function pollFeishuUserOnce(deps: PollUserOnceDeps): Promise<PollUs
    */
   const onlyMentionMe = deps.onlyMentionMe ?? config.identity.feishu.groupScope === 'mention';
 
-  // 本人 open_id：用于过滤自己发的消息。拿不到时降级为「不过滤 + 告警」（宁可噪音也不误丢）
+  // 本人 open_id：用于判断群里是否 @ 我。拿不到时降级为「只收 @我 的判定失效」。
+  // 缓存按令牌隔离（`isDefault` 只影响账号页显示用哪份昵称）。
   const selfInfo = deps.getSelfInfo
     ? await deps.getSelfInfo(token).catch(() => undefined)
-    : await refreshSelfUserInfo(token, fetchOpts).catch(() => undefined);
+    : await refreshSelfUserInfo(token, fetchOpts, !deps.accountId).catch(() => undefined);
   if (selfInfo?.openId) deps.state.selfOpenId = selfInfo.openId;
 
   const list = await fetchChats(token, { ...fetchOpts, maxChats: Math.max(200, deps.chatLimit * 10) });
@@ -389,6 +392,7 @@ export function startFeishuUserPoller(
         getToken: () => feishuUserAuthFor(accountId).accessToken(),
         // 归属跟着通道走：哪个账号的令牌收下来的消息，就归哪个账号
         ingest: (msg) => svc.ingestUnified(Platform.FEISHU, msg, accountId),
+        ...(accountId ? { accountId } : {}),
         now: Date.now,
         chatLimit: conf.chatLimit,
         backfillHours: conf.backfillHours,

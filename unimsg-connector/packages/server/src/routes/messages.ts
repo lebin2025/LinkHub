@@ -61,8 +61,9 @@ export function messagesRouter(svc: MessageService) {
      */
     const caller = (req as AuthedRequest).user;
     const owner = machineOwnerId(svc);
-    const feishuAccountId = caller && caller.id !== owner ? caller.id : undefined;
-    res.json({ ok: true, data: listAccounts({ feishuAccountId }) });
+    // 非主人：飞书看自己的槽位，钉钉/微信/邮箱一律标为机器级不可用
+    const accountId = caller && caller.id !== owner ? caller.id : undefined;
+    res.json({ ok: true, data: listAccounts({ accountId }) });
   });
 
   // 全链路回放：消息 + 闭环日志

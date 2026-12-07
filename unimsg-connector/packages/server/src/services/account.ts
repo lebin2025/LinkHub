@@ -44,6 +44,16 @@ export interface AccountView {
   warnings: string[];
   /** 人类可读的解析理由 */
   reason: string;
+  /**
+   * 这条连接属于谁：
+   *  - `account`：账号级（飞书本人身份，每人一份令牌）；
+   *  - `machine`：机器级（钉钉 dws 单登录 / 微信 RPA / 邮箱账号文件），
+   *    整台机器共用一份，**只有机器主人能用**。
+   * 前端据此决定「该不该给当前用户显示已连接」。
+   */
+  ownerScope?: 'account' | 'machine';
+  /** 当前查看者能不能用这条连接（机器级资源对非主人恒为 false） */
+  usableByViewer?: boolean;
   /** 仅邮箱平台：已配置的邮箱账号明细（地址会脱敏中间部分） */
   accounts?: MailAccountView[];
   /** 邮箱配置问题（缺授权码、host 未填等） */
@@ -67,10 +77,15 @@ export function maskAddress(address: string): string {
 /**
  * 账号页数据。
  *
- * `opts.feishuAccountId`：按哪个 LinkHub 账号的授权来看飞书身份（多账号）。
- * 不传 = 机器主人 / 单用户部署（默认槽位），行为与以前一致。
+ * `opts.accountId`：当前查看者的 LinkHub 账号（非机器主人时传）。
+ * 传了意味着「这是普通成员的视图」：
+ *  - 飞书按他自己的授权槽位取状态；
+ *  - 钉钉/微信/邮箱是**机器级**连接，只有机器主人能用，对成员一律标为不可用，
+ *    绝不能显示「已连接本人账号：XXX」——那是别人的账号。
+ * 不传 = 机器主人 / 单用户部署，行为与以前一致。
  */
-export function listAccounts(opts: { feishuAccountId?: string } = {}): AccountView[] {
+export function listAccounts(opts: { accountId?: string } = {}): AccountView[] {
+  const isMemberView = Boolean(opts.accountId);
   return Object.values(Platform).map((platform) => {
     const r = config.runtime[platform];
     const view: AccountView = {
@@ -90,11 +105,11 @@ export function listAccounts(opts: { feishuAccountId?: string } = {}): AccountVi
       // 飞书按「当前登录用户」的授权槽位；钉钉本人身份是机器级的（dws 单登录），不受影响
       view.identity = resolveIdentity(
         platform,
-        platform === Platform.FEISHU && opts.feishuAccountId
-          ? { accountId: opts.feishuAccountId }
-          : {},
+        platform === Platform.FEISHU && opts.accountId ? { accountId: opts.accountId } : {},
       );
     }
+    view.ownerScope = platform === Platform.FEISHU ? 'account' : 'machine';
+    view.usableByViewer = platform === Platform.FEISHU || !isMemberView;
     if (platform === Platform.MAIL) {
       const mailStore = peekMailAccounts();
       view.accounts = config.mail.accounts.map((a) => ({
@@ -131,6 +146,36 @@ export function listAccounts(opts: { feishuAccountId?: string } = {}): AccountVi
               ? '微信 4.x 自动接收不可用；在收件箱选微信渠道后点「从微信拉取当前会话」即可按需接收'
               : `RPA 桥不可用：${bridge.receiveReason}`,
         );
+      }
+    }
+    /**
+     * 普通成员看到的「机器级连接」（钉钉 / 微信 / 邮箱）：
+     * 这些资源整台机器只有一份、由机器主人持有，成员既用不了、也不该看到
+     * 「已连接本人账号：某某」——那会让人以为连的是自己的账号。
+     */
+    if (isMemberView && view.ownerScope === 'machine') {
+      view.canSend = false;
+      view.canReceive = false;
+      view.usableByViewer = false;
+      view.reason = '这台机器上的连接由「机器主人」持有，你的账号无法使用';
+      view.warnings = [...view.warnings, view.reason];
+      if (platform === Platform.MAIL) {
+        // 别人的邮箱账号不该出现在你的账号页上
+        view.accounts = [];
+        view.issues = undefined;
+      }
+      if (view.identity) {
+        view.identity = {
+          ...view.identity,
+          effectiveSend: 'mock',
+          effectiveReceive: 'mock',
+          user: {
+            ...view.identity.user,
+            state: 'unavailable',
+            linked: false,
+            hint: '钉钉/微信/邮箱是整机共享连接，只有机器主人能用；你的账号无法连接自己的钉钉',
+          },
+        };
       }
     }
     return view;

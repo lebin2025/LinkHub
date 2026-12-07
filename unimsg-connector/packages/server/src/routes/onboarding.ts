@@ -33,7 +33,7 @@ function defaultFeishuRedirectUri(): string {
  * `feishuAccountId`：飞书身份按**当前登录账号**的授权槽位取（多账号）。
  * 不传 = 机器主人 / 单用户部署。
  */
-export async function collectOnboardingDeps(opts: { feishuAccountId?: string } = {}) {
+export async function collectOnboardingDeps(opts: { accountId?: string } = {}) {
   const client = dingtalkPersonalClient();
   const cached = client.lastKnownStatus();
   // 没有缓存时后台预热（不阻塞本次响应）：下次刷新就能看到 dws 版本/登录态
@@ -48,10 +48,12 @@ export async function collectOnboardingDeps(opts: { feishuAccountId?: string } =
   const mail = currentMailAccounts().snapshot();
   const feishuView = resolveIdentity(
     Platform.FEISHU,
-    opts.feishuAccountId ? { accountId: opts.feishuAccountId } : {},
+    opts.accountId ? { accountId: opts.accountId } : {},
   );
   const dingtalkView = resolveIdentity(Platform.DINGTALK);
   return {
+    // 普通成员视图：钉钉/微信/邮箱是机器级资源，步骤里一律标不可用
+    ...(opts.accountId ? { memberView: true } : {}),
     envFile: (() => {
       const snapshot = envFileSnapshot();
       return snapshot ? { path: '.env', mtime: snapshot.mtime } : null;
@@ -102,8 +104,8 @@ export function onboardingRouter(deps: { ownerId?: () => string | undefined } = 
     try {
       const caller = (req as AuthedRequest).user;
       const owner = deps.ownerId?.();
-      const feishuAccountId = caller && caller.id !== owner ? caller.id : undefined;
-      res.json(buildOnboarding(await collectOnboardingDeps({ feishuAccountId })));
+      const accountId = caller && caller.id !== owner ? caller.id : undefined;
+      res.json(buildOnboarding(await collectOnboardingDeps({ accountId })));
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       res.status(500).json({ ok: false, error: `生成连接账号视图失败：${message}` });

@@ -1124,22 +1124,25 @@ export function parseReceiveToggle(
 }
 
 /**
- * 飞书本人身份「群聊收哪些消息」：`mention`（默认，只收 @我）/ `all`（群里全部消息）。
+ * 飞书本人身份「群聊收哪些消息」：`all`（**默认**，群里全部消息）/ `mention`（只收 @我）。
  *
- * 为什么需要这个开关：用户身份能读到自己所在全部群的普通消息，但默认只收 @我
- * （否则会话列表会被闲聊刷满）。而赛题层次 2 的验证动作是「把老师拉进群，
- * 看到他说话」——那通常不带 @，默认口径下根本收不到。演示 / 群消息聚合场景
- * 需要显式打开 all；不确定写错时回退 mention，绝不因为配置笔误变成「什么都收」。
+ * 为什么默认改成 all：这是「统一收件箱」，用户的心智是「群里发生的事我能看到」，
+ * 而不是「只有点我名才给我看」。实测踩到过——同事在群里发消息，LinkHub 一片空白，
+ * 因为默认口径把非 @ 消息全丢了。当年担心的「会话列表被刷满」由会话聚合
+ * （同一会话折叠成一条）解决，不需要靠丢消息来回避。
+ * 想要安静的人可显式设 FEISHU_USER_GROUP_SCOPE=mention。
+ * 非法值回退 all，并按默认口径提示。
  */
 export function parseFeishuGroupScope(
   raw: string | undefined,
   warnings: string[] = [],
 ): 'mention' | 'all' {
   const v = (raw ?? '').trim().toLowerCase();
-  if (!v || v === 'mention' || v === 'at' || v === 'at-me') return 'mention';
+  if (!v) return 'all';
+  if (v === 'mention' || v === 'at' || v === 'at-me') return 'mention';
   if (v === 'all' || v === 'all-group' || v === 'group') return 'all';
-  warnings.push(`FEISHU_USER_GROUP_SCOPE=${raw} 不是合法值（mention/all），已回退 mention（只收 @我）`);
-  return 'mention';
+  warnings.push(`FEISHU_USER_GROUP_SCOPE=${raw} 不是合法值（all/mention），已回退 all（收群里全部消息）`);
+  return 'all';
 }
 
 /**

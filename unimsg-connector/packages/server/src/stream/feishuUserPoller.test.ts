@@ -316,17 +316,16 @@ async function pollGroupMessage(onlyMentionMe?: boolean) {
   return { result, ingested };
 }
 
-test('群聊口径：默认只收 @我，群里不带 @ 的消息不入库', async () => {
+test('群聊口径：默认收全部（同事在群里说话必须能进来）', async () => {
   const { result, ingested } = await pollGroupMessage();
-  assert.equal(ingested.length, 0, '默认口径下非 @ 消息必须被丢弃');
-  assert.equal(result.added, 0);
-  assert.equal(result.skipped, 1);
-});
-
-test('群聊口径：onlyMentionMe=false 时群里全部消息入库（层次 2 验证用）', async () => {
-  const { result, ingested } = await pollGroupMessage(false);
-  assert.equal(ingested.length, 1, 'all 口径下不带 @ 的消息也要入库');
-  assert.equal(ingested[0]!.conversation?.type, 'group');
+  assert.equal(ingested.length, 1, '默认口径下不带 @ 的群消息也要入库');
   assert.equal(ingested[0]!.conversation?.title, '群A');
   assert.equal(result.added, 1);
+});
+
+test('群聊口径：显式 onlyMentionMe=true 时才只收 @我（怕吵的人主动开启）', async () => {
+  const { result, ingested } = await pollGroupMessage(true);
+  assert.equal(ingested.length, 0, 'mention 口径下非 @ 消息丢弃');
+  assert.equal(result.added, 0);
+  assert.equal(result.skipped, 1);
 });

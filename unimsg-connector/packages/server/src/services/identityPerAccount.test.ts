@@ -88,7 +88,7 @@ test('账号自己授权后，账号视图显示已连接（与主人互不影�
   assert.equal(resolveIdentity(Platform.FEISHU).user.state, 'linked');
 });
 
-test('listAccounts 透传账号：非主人的账号页拿到自己的飞书身份', () => {
+test('listAccounts：普通成员看到的是「自己的飞书 + 不可用的机器级平台」', () => {
   const legacy = tempFile();
   config.feishuAuth.tokenFile = legacy;
   writeActiveToken(legacy);
@@ -97,15 +97,29 @@ test('listAccounts 透传账号：非主人的账号页拿到自己的飞书身�
   const forOwner = listAccounts();
   const feishuOwner = forOwner.find((a) => a.platform === Platform.FEISHU)!;
   assert.equal(feishuOwner.identity?.user.state, 'linked');
+  assert.equal(feishuOwner.usableByViewer, true);
 
-  const forColleague = listAccounts({ feishuAccountId: 'acc-colleague' });
+  const forColleague = listAccounts({ accountId: 'acc-colleague' });
   const feishuColleague = forColleague.find((a) => a.platform === Platform.FEISHU)!;
-  assert.notEqual(feishuColleague.identity?.user.state, 'linked');
+  assert.notEqual(feishuColleague.identity?.user.state, 'linked', '成员没授权就不能显示已连接');
 
-  // 其它平台（钉钉/邮箱/微信）不受影响
+  // 钉钉/微信/邮箱是机器级连接：成员既用不了，也不能显示「已连接本人账号」
+  for (const platform of [Platform.DINGTALK, Platform.WECHAT, Platform.MAIL]) {
+    const mine = forColleague.find((a) => a.platform === platform)!;
+    assert.equal(mine.ownerScope, 'machine');
+    assert.equal(mine.usableByViewer, false, `${platform} 不该对成员可用`);
+    assert.equal(mine.canSend, false);
+    assert.equal(mine.canReceive, false);
+    assert.match(mine.reason, /机器主人/);
+  }
+
+  // 邮箱账号列表不能把主人的邮箱泄露给成员
+  const mailColleague = forColleague.find((a) => a.platform === Platform.MAIL)!;
+  assert.deepEqual(mailColleague.accounts ?? [], []);
+
+  // 本人视角下钉钉仍是可用的（主人能用）
   const dingtalkOwner = forOwner.find((a) => a.platform === Platform.DINGTALK)!;
-  const dingtalkColleague = forColleague.find((a) => a.platform === Platform.DINGTALK)!;
-  assert.deepEqual(dingtalkOwner.identity, dingtalkColleague.identity);
+  assert.equal(dingtalkOwner.usableByViewer, true);
 });
 
 test('连接账号页（onboarding）也按账号取飞书视图：新账号没授权就不能显示已就绪', async () => {
@@ -118,7 +132,7 @@ test('连接账号页（onboarding）也按账号取飞书视图：新账号没�
   assert.equal(ownerDeps.feishu.view.user.state, 'linked', '主人应显示已连接');
 
   // 刚注册、从未授权过的账号：必须显示「未连接」，否则用户会以为已经通了
-  const newbieDeps = await collectOnboardingDeps({ feishuAccountId: 'acc-brand-new' });
+  const newbieDeps = await collectOnboardingDeps({ accountId: 'acc-brand-new' });
   assert.notEqual(newbieDeps.feishu.view.user.state, 'linked');
   assert.equal(newbieDeps.feishu.view.user.linked, false);
 });

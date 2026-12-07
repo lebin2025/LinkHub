@@ -15,6 +15,7 @@
  *  - externalId 使用裸 `message_id`：与机器人事件里的 open_message_id 是同一 ID 空间，
  *    双通道同时开启时才能按 (platform, externalId) 幂等去重（契约 §5）；若加前缀会造成重复展示。
  */
+import { createHash } from 'node:crypto';
 import {
   MsgStatus, Platform, type AttachmentInfo, type UnifiedMessage,
 } from '@unimsg/shared';
@@ -519,25 +520,63 @@ export function mapFeishuUserMessage(
 // 当前用户信息缓存（账号页显示的本人名称；避免每轮轮询都多打一次接口）
 // ---------------------------------------------------------------------------
 
-let selfInfoCache: { openId: string; name?: string; at: number } | undefined;
+/**
+ * 当前用户信息缓存（账号页显示的本人名称；避免每轮轮询都多打一次接口）。
+ *
+ * **必须按账号分开缓存**：多账号时每个令牌对应不同的人，共用一个全局变量会让
+ * 第二个账号的轮询读到第一个人的 open_id —— 于是「谁是本人」判断错位，
+ * 状态文件里写下的 selfOpenId 也是别人的（实测踩到过：两个账号状态文件里的
+ * selfOpenId 完全相同，实际是两个不同的人）。
+ *
+ * 键用令牌的指纹（sha1 前 16 位）：令牌本身绝不进日志/内存键，且天然按账号隔离。
+ */
+const selfInfoCache = new Map<string, { openId: string; name?: string; at: number }>();
+/** 默认槽位（机器主人）的本人信息：账号页用它显示「已连接：谁」 */
+let defaultSelfInfo: { openId: string; name?: string; at: number } | undefined;
 const SELF_INFO_TTL_MS = 30 * 60_000;
 
-/** 同步读取缓存的本人信息（identity 视图用，不阻塞） */
-export function peekSelfUserInfo(): { openId: string; name?: string } | undefined {
-  return selfInfoCache;
+/** 令牌 → 缓存键（同一个令牌稳定命中，不泄露令牌内容） */
+function selfInfoKey(token: string): string {
+  return createHash('sha1').update(token).digest('hex').slice(0, 16);
 }
 
-/** 拉取并缓存本人信息（轮询器每轮尝试一次；失败静默，不阻断收消息） */
+/** 同步读取缓存的本人信息（identity 视图用，不阻塞）；不传令牌则取最近一次任一账号的结果 */
+export function peekSelfUserInfo(token?: string): { openId: string; name?: string } | undefined {
+  if (token) {
+    const hit = selfInfoCache.get(selfInfoKey(token));
+    return hit ? { openId: hit.openId, ...(hit.name ? { name: hit.name } : {}) } : undefined;
+  }
+  let latest: { openId: string; name?: string; at: number } | undefined;
+  if (defaultSelfInfo) latest = defaultSelfInfo;
+  else {
+    for (const entry of selfInfoCache.values()) {
+      if (!latest || entry.at > latest.at) latest = entry;
+    }
+  }
+  return latest ? { openId: latest.openId, ...(latest.name ? { name: latest.name } : {}) } : undefined;
+}
+
+/**
+ * 拉取并缓存本人信息（每个账号各缓存一份；失败静默，不阻断收消息）。
+ * `isDefaultSlot`：默认槽位（机器主人）的结果额外记一份给账号页用，
+ * 否则账号页会显示成另一个账号的昵称。
+ */
 export async function refreshSelfUserInfo(
   token: string,
   opts: FeishuUserReceiveOptions = {},
+  isDefaultSlot = true,
 ): Promise<{ openId: string; name?: string } | undefined> {
-  if (selfInfoCache && Date.now() - selfInfoCache.at < SELF_INFO_TTL_MS) {
-    return { openId: selfInfoCache.openId, ...(selfInfoCache.name ? { name: selfInfoCache.name } : {}) };
+  const key = selfInfoKey(token);
+  const hit = selfInfoCache.get(key);
+  if (hit && Date.now() - hit.at < SELF_INFO_TTL_MS) {
+    if (isDefaultSlot) defaultSelfInfo = hit;
+    return { openId: hit.openId, ...(hit.name ? { name: hit.name } : {}) };
   }
   try {
     const info = await getSelfUserInfo(token, opts);
-    selfInfoCache = { ...info, at: Date.now() };
+    const entry = { ...info, at: Date.now() };
+    selfInfoCache.set(key, entry);
+    if (isDefaultSlot) defaultSelfInfo = entry;
     return info;
   } catch {
     return undefined;
@@ -546,5 +585,5 @@ export async function refreshSelfUserInfo(
 
 /** 单测用：清空本人信息缓存 */
 export function resetSelfUserInfoCache(): void {
-  selfInfoCache = undefined;
+  selfInfoCache.clear();
 }
