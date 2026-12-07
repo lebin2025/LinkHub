@@ -9,12 +9,12 @@
  */
 import {
   Platform, MsgStatus, UnifiedMessage, PlatformConnector,
-  type AttachmentInfo, type SendResult, type OutboundAttachment,
+  type AttachmentInfo, type SendResult, type OutboundAttachment, type SendOptions,
 } from '@unimsg/shared';
 import { config } from '../config';
 import { genTraceId, mockSend, verifyMock, inferType, inferDueAt, isMock, assertRealSendable } from './base';
 import { feishuDecrypt } from './crypto';
-import { feishuUserAuth } from './feishuUserAuth';
+import { feishuUserAuthFor } from './feishuUserAuth';
 import { feishuTenantToken, postJson, postMultipart } from './real';
 import { decodeAttachment, describeAttachments } from '../services/outbound';
 
@@ -68,9 +68,15 @@ export function isSelfEcho(raw: unknown): boolean {
  *  - 显式 `msg.sendIdentity`（统一入口指定）优先级最高：user 强制本人、bot 强制机器人；
  *  - 未指定才按 FEISHU_IDENTITY（旧 FEISHU_SEND_AS）与授权状态解析（auto：连过就用本人）。
  * 显式 user 但未授权/失效时**绝不悄悄回退机器人**，直接中文报错。
+ *
+ * `tokenAccount`：多账号场景下用哪个槽位的授权（由服务层决定并传入）；
+ * 不传 = 默认槽位（机器主人 / 单用户部署）。
  */
-async function resolveSendToken(requested?: 'bot' | 'user'): Promise<{ token: string; identity: 'bot' | 'user' }> {
-  const auth = feishuUserAuth();
+async function resolveSendToken(
+  requested?: 'bot' | 'user',
+  tokenAccount?: string,
+): Promise<{ token: string; identity: 'bot' | 'user' }> {
+  const auth = feishuUserAuthFor(tokenAccount);
   const identity = requested ?? auth.effectiveIdentity();
   if (identity === 'user') {
     try {
@@ -249,7 +255,11 @@ function pushReceipt(data: any, receipts: string[]): void {
  * 文本与文件可同一笔发送；任一步失败即整笔抛错，由中枢置 failed 并写死信队列，
  * 绝不出现「文本发出去了、文件悄悄丢了却报成功」的假闭环。
  */
-export async function send(msg: UnifiedMessage, attachments: OutboundAttachment[] = []): Promise<SendResult> {
+export async function send(
+  msg: UnifiedMessage,
+  attachments: OutboundAttachment[] = [],
+  opts: SendOptions = {},
+): Promise<SendResult> {
   const text = msg.reply ?? msg.body;
   const payload = convert(msg) as any;
   if (isMock(Platform.FEISHU)) {
@@ -265,7 +275,7 @@ export async function send(msg: UnifiedMessage, attachments: OutboundAttachment[
   const chatId = msg.targetUserId ?? msg.conversation?.id;
   if (!chatId) throw new Error('飞书真实发送缺少目标：需要 conversation.id（会话）或 targetUserId（通讯录人员）');
 
-  const { token, identity } = await resolveSendToken(msg.sendIdentity);
+  const { token, identity } = await resolveSendToken(msg.sendIdentity, opts.tokenAccount);
   const auth = { Authorization: `Bearer ${token}` };
   const base = config.platforms.feishu.baseUrl;
   const receiveIdType = feishuReceiveIdType(chatId);

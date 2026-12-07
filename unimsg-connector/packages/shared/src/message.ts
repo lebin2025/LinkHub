@@ -678,6 +678,14 @@ export interface UnifiedMessage {
  * 平台连接器统一接口：新增一个平台，只需要实现这一个接口。
  * 文档明确要求 verify/receive/send/convert 四件套，这是可扩展性加分点。
  */
+export interface SendOptions {
+  /**
+   * 本次发送使用的平台授权槽位（LinkHub 账号 ID）。
+   * 不传 = 默认槽位（机器主人 / 单用户部署）。
+   */
+  tokenAccount?: string;
+}
+
 export interface PlatformConnector {
   /** 回调验签：校验平台推过来的事件确实来自该平台（防伪造） */
   verify(payload: unknown, sig: string, headers?: Record<string, string | string[] | undefined>): boolean;
@@ -691,8 +699,12 @@ export interface PlatformConnector {
    * 统一消息 → 平台（真实发送 / Mock 模拟发送），结果必须带上是哪条通道。
    * `attachments` 为可选出站附件：文本与文件可同一笔发送，各平台适配器自行
    * 完成「上传媒体 → 发送文件消息」的格式转换；不支持时显式报错，绝不静默丢文件。
+   *
+   * `opts.tokenAccount`：本次发送该用**谁的**平台授权（多账号场景）。
+   * 由服务层决定并传入——只有那一层知道「机器主人是谁」；适配器只管按槽位取令牌。
+   * 不传 = 默认槽位（机器主人 / 单用户部署）。
    */
-  send(msg: UnifiedMessage, attachments?: OutboundAttachment[]): Promise<SendResult>;
+  send(msg: UnifiedMessage, attachments?: OutboundAttachment[], opts?: SendOptions): Promise<SendResult>;
   /**
    * 是否为「本进程刚发出的消息」被机器人作为入站事件收回。
    * 飞书用用户身份发送时，单聊里的消息会再次触发 im.message.receive_v1；

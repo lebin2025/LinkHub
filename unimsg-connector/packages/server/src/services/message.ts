@@ -576,6 +576,28 @@ export class MessageService {
   getDefaultOwner(): string | undefined {
     return this.defaultOwnerId;
   }
+
+  /**
+   * 这条消息该用**谁的**平台授权（令牌槽位）。
+   *
+   * 规则与 `machineOwnerId` 保持一致：
+   *  - 没有归属（部署令牌 / 历史数据 / 未登录演示）→ 默认槽位；
+   *  - 机器主人 → 默认槽位（单用户部署沿用旧令牌文件，零迁移）；
+   *  - 其他账号 → 各自的槽位（他们授权时令牌就落在自己目录里）。
+   *
+   * 为什么只在服务层判断：只有这里知道「机器主人是谁」；
+   * 适配器只接收槽位名，不参与身份判定，避免同一规则在两个地方各写一遍。
+   */
+  private tokenAccountOf(ownerId?: string): string | undefined {
+    if (!ownerId) return undefined;
+    if (!this.defaultOwnerId) {
+      // 兜底：启动时未显式设置（理论上不会发生，index/注册都会设置）——
+      // 此时宁可当「不是主人」，也不要让别人的消息冒用主人的令牌。
+      return ownerId;
+    }
+    return ownerId === this.defaultOwnerId ? undefined : ownerId;
+  }
+
   /**
    * 列消息。
    * `viewer` = 当前登录账号：给了就只返回归属它的消息（数据隔离）；
@@ -760,7 +782,14 @@ export class MessageService {
    * 失败进死信队列。这样赛题要求的「接收 → 展示 → 处理 → 发送反馈」在
    * 入站回复与主动发起两条路径上都能被评审逐步验证。
    */
-  async compose(req: ComposeRequest): Promise<ComposeAck> {
+  /**
+   * 主动发送。
+   *
+   * `opts.ownerId` = 发起这次发送的 LinkHub 账号。必须在这里就写进消息，
+   * 因为 processSend 是异步的：路由层事后才 assignOwner 的话，发送那一刻
+   * 还不知道「该用谁的平台授权」，只能退化成机器主人的身份。
+   */
+  async compose(req: ComposeRequest, opts: { ownerId?: string } = {}): Promise<ComposeAck> {
     const connector = this.connectors[req.platform];
     if (!connector) throw new Error(`unsupported platform: ${req.platform}`);
 
@@ -850,6 +879,8 @@ export class MessageService {
       status: MsgStatus.RECEIVED,
       // 主动发送是「我们发出的」：会话列表不把它算成新来信，聊天区渲染在右侧
       direction: 'out',
+      // 归属在这里落定（不是事后 assignOwner）：processSend 要用它决定用谁的平台授权
+      ...(opts.ownerId ? { ownerId: opts.ownerId } : {}),
       createdAt: now,
       updatedAt: now,
       ...(req.identity ? { sendIdentity: req.identity } : {}),
@@ -906,7 +937,12 @@ export class MessageService {
     const inlineImageCount = attachments.filter((a) => /^image\//i.test(a.mimeType ?? '')).length;
 
     try {
-      const result = await this.limiter.send(cur.platform, () => connector.send(outgoing, attachments));
+      // 用谁的平台授权：机器主人走默认槽位（兼容单用户部署），其他账号各用各的
+      const tokenAccount = this.tokenAccountOf(cur.ownerId);
+      const result = await this.limiter.send(
+        cur.platform,
+        () => connector.send(outgoing, attachments, { tokenAccount }),
+      );
       const at = new Date().toISOString();
 
       // 登记「刚发出」的文本：钉钉个人事件会把本人发出的消息再推回来（回声），

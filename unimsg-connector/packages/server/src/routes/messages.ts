@@ -283,10 +283,10 @@ export function messagesRouter(svc: MessageService) {
       return;
     }
     try {
-      const ack = await svc.compose(request);
-      // 主动发送的消息同样归属当前账号
+      // 归属必须在 compose 里就带上：发送是异步的，事后 assignOwner 太晚，
+      // 那一刻已经不知道该用谁的平台授权了（会退化成机器主人的身份）。
       const user = (req as AuthedRequest).user;
-      if (user) svc.assignOwner(ack.taskId, user.id);
+      const ack = await svc.compose(request, { ownerId: user?.id });
       res.status(202).json({ ok: true, ...ack });
     } catch (e) {
       // 缺少目标会话属于可修复的入参问题，回 400 并带可操作提示；其余按 500 处理
