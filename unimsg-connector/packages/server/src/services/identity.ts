@@ -329,6 +329,16 @@ export function resolveIdentity(platform: Platform): PlatformIdentityView {
     ? '本人身份通道独立于机器人通道（机器人通道当前为 Mock）：'
     : '';
 
+  /**
+   * 飞书群聊口径直接写在接收说明里：演示前要能一眼确认「群里别人的话收不收」，
+   * 而不是去翻 .env 或启动日志。只有真的按本人身份收时才提，避免误导。
+   */
+  const groupScopeNote = platform === Platform.FEISHU && effectiveReceive === 'user'
+    ? config.identity.feishu.groupScope === 'all'
+      ? '；群聊口径：全部消息'
+      : '；群聊口径：只收 @我'
+    : '';
+
   return {
     policy,
     effectiveSend,
@@ -336,7 +346,7 @@ export function resolveIdentity(platform: Platform): PlatformIdentityView {
     user,
     botAvailable: rt.canSend,
     botHint: botHint(platform, rt.canSend, rt.canReceive, rt.missing),
-    receiveHint: personalOnlyPrefix + receiveHint(platform, realChannels ? 'real' : 'mock', policy, linked, user.hint),
+    receiveHint: personalOnlyPrefix + receiveHint(platform, realChannels ? 'real' : 'mock', policy, linked, user.hint) + groupScopeNote,
     sendHint: personalOnlyPrefix + sendHint(platform, realChannels ? 'real' : 'mock', policy, linked, rt.canSend, user.hint),
   };
 }

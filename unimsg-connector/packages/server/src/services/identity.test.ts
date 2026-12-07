@@ -136,6 +136,15 @@ test('飞书本人已授权 + auto：收发都是本人，且不下发令牌', (
   assert.ok(view.user.expiresAt);
   assert.match(view.user.hint, /本人/);
   assert.match(view.receiveHint, /用户轮询/);
+  // 群聊口径写在接收说明里，演示前不用翻 .env 就知道现在收不收群里的话
+  assert.match(view.receiveHint, /群聊口径：(只收 @我|全部消息)/);
+
+  // 切换口径后说明要跟着变——这是演示前唯一的自检入口
+  config.identity.feishu.groupScope = 'all';
+  assert.match(resolveIdentity(Platform.FEISHU).receiveHint, /群聊口径：全部消息/);
+  config.identity.feishu.groupScope = 'mention';
+  assert.match(resolveIdentity(Platform.FEISHU).receiveHint, /群聊口径：只收 @我/);
+
   assert.ok(!JSON.stringify(view).includes('u-secret-token'));
 });
 
