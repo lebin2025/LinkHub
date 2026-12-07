@@ -22,7 +22,7 @@ import { dirname } from 'node:path';
 import { Platform, type UnifiedMessage } from '@unimsg/shared';
 import { config } from '../config';
 import { MessageService } from '../services/message';
-import { feishuUserAuth } from '../connectors/feishuUserAuth';
+import { feishuUserAuth, feishuUserAuthFor, feishuUserStateFileFor } from '../connectors/feishuUserAuth';
 import {
   FeishuUserReceiveError,
   fetchChatMessages,
@@ -329,12 +329,24 @@ export interface FeishuUserPollerHandle {
 }
 
 /**
- * 启动飞书本人身份轮询（由 index.ts 在启动时调用）。
+ * 启动飞书本人身份轮询（由 index.ts / identityChannels 调用）。
  * 不满足条件时打印一行中文原因并返回 null（绝不静默）。
+ *
+ * `opts.accountId`：给某个 LinkHub 账号单独起一条轮询（多用户产品）。
+ *  - 令牌取该账号的槽位；
+ *  - 水位文件独立，各账号各记各的进度；
+ *  - 入站消息带上归属，收件箱按账号隔离。
+ * 不传 = 机器主人的默认通道（行为与以前完全一致）。
  */
-export function startFeishuUserPoller(svc: MessageService): FeishuUserPollerHandle | null {
+export function startFeishuUserPoller(
+  svc: MessageService,
+  opts: { accountId?: string } = {},
+): FeishuUserPollerHandle | null {
   const conf = config.identity.feishu;
-  const stateFile = conf.stateFile;
+  const accountId = opts.accountId;
+  const stateFile = feishuUserStateFileFor(conf.stateFile, accountId);
+  /** 日志前缀：多账号时能分清是哪一条通道在说话 */
+  const tag = accountId ? `[feishu-user:${accountId.slice(0, 8)}]` : '[feishu-user]';
 
   // 延迟 import 会形成环，这里直接依赖 config.runtime（identity 服务在调用时才计算视图）
   // 为了避免循环依赖，identity 的判断通过动态导入在首次轮询前完成
@@ -368,14 +380,15 @@ export function startFeishuUserPoller(svc: MessageService): FeishuUserPollerHand
     try {
       const result = await pollFeishuUserOnce({
         state,
-        getToken: () => feishuUserAuth().accessToken(),
-        ingest: (msg) => svc.ingestUnified(Platform.FEISHU, msg),
+        getToken: () => feishuUserAuthFor(accountId).accessToken(),
+        // 归属跟着通道走：哪个账号的令牌收下来的消息，就归哪个账号
+        ingest: (msg) => svc.ingestUnified(Platform.FEISHU, msg, accountId),
         now: Date.now,
         chatLimit: conf.chatLimit,
         backfillHours: conf.backfillHours,
         onMessage: (msg) => {
           console.log(
-            `[feishu-user] 本人账号收到消息：${msg.conversation?.type === 'p2p' ? '单聊' : '群聊'}`
+            `${tag} 本人账号收到消息：${msg.conversation?.type === 'p2p' ? '单聊' : '群聊'}`
             + `${msg.conversation?.title ? `「${msg.conversation.title}」` : ''} · 发送者=${msg.sender.name} · 类型=${msg.type}`,
           );
         },
@@ -421,19 +434,26 @@ export function startFeishuUserPoller(svc: MessageService): FeishuUserPollerHand
     const { resolveIdentity, identityChannelsReal } = await import('../services/identity');
     if (stopped) return;
     if (!identityChannelsReal(Platform.FEISHU)) {
-      console.log('[feishu-user] 飞书当前为模拟模式或凭据不足，跳过本人身份轮询（FEISHU_MODE=real 或识别到本人身份后才启动）');
+      console.log(`${tag} 飞书当前为模拟模式或凭据不足，跳过本人身份轮询（FEISHU_MODE=real 或识别到本人身份后才启动）`);
       return;
     }
-    const view = resolveIdentity(Platform.FEISHU);
-    if (view.effectiveReceive !== 'user') {
-      console.log(`[feishu-user] 本次接收身份为「${view.effectiveReceive === 'bot' ? '机器人' : '模拟'}」，跳过本人身份轮询；${view.user.hint}`);
-      return;
-    }
-    if (feishuUserAuth().status().state === 'none') {
-      console.warn('[feishu-user] 本人身份接收已启用但尚未授权：请到「平台账号」页点「连接本人账号」完成授权（授权后无需重启，下一轮自动开始）');
+    /**
+     * 账号通道（accountId 有值）不走「默认收发身份」判定：
+     * resolveIdentity 看的是机器主人那一份，用它来决定别人该不该收消息是错的。
+     * 账号通道的前提是「这个账号已经有自己的令牌」，由调用方扫描目录保证。
+     */
+    if (!accountId) {
+      const view = resolveIdentity(Platform.FEISHU);
+      if (view.effectiveReceive !== 'user') {
+        console.log(`${tag} 本次接收身份为「${view.effectiveReceive === 'bot' ? '机器人' : '模拟'}」，跳过本人身份轮询；${view.user.hint}`);
+        return;
+      }
+      if (feishuUserAuth().status().state === 'none') {
+        console.warn(`${tag} 本人身份接收已启用但尚未授权：请到「平台账号」页点「连接本人账号」完成授权（授权后无需重启，下一轮自动开始）`);
+      }
     }
     console.log(
-      `[feishu-user] 本人身份轮询已启动：每 ${Math.round(conf.pollMs / 1000)}s 检查最多 ${conf.chatLimit} 个会话`
+      `${tag} 本人身份轮询已启动：每 ${Math.round(conf.pollMs / 1000)}s 检查最多 ${conf.chatLimit} 个会话`
       + `（延迟 5–30s；仅本人可见会话；群聊口径 ${conf.groupScope === 'all' ? '全部消息' : '只收@我'}；水位文件 ${stateFile}）`,
     );
     void pollOnce();

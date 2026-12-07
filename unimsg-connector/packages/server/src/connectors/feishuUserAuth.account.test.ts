@@ -16,6 +16,7 @@ import {
   FeishuUserAuth,
   feishuTokenFileFor,
   feishuUserAuthFor,
+  feishuUserStateFileFor,
   resetFeishuUserAuthCache,
   type FeishuUserAuthOptions,
 } from './feishuUserAuth';
@@ -35,6 +36,15 @@ after(() => {
 test('默认槽位：不传账号 → 沿用旧路径，存量部署零迁移', () => {
   const legacy = tempFile();
   assert.equal(feishuTokenFileFor(legacy, undefined), legacy);
+});
+
+test('接收水位也按账号隔离：和令牌分开存，重新授权不丢已读进度', () => {
+  const legacyState = tempFile('state.json');
+  assert.equal(feishuUserStateFileFor(legacyState, undefined), legacyState);
+  const a = feishuUserStateFileFor(legacyState, 'acc-a');
+  assert.equal(a, join(dirname(legacyState), 'feishu-user-state', 'acc-a.json'));
+  assert.notEqual(a, feishuTokenFileFor(legacyState, 'acc-a'), '水位与令牌不能是同一个文件');
+  assert.notEqual(a, feishuUserStateFileFor(legacyState, 'acc-b'));
 });
 
 test('账号槽位：每个账号一个目录，互不覆盖', () => {

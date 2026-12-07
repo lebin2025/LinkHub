@@ -10,7 +10,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import {
-  chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync,
+  chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { config } from '../config';
@@ -485,11 +485,55 @@ export class FeishuUserAuth {
  *
  * ID 会被用作目录名，所以要白名单化（去掉 `/`、`..` 之类），并限制长度。
  */
+/**
+ * 账号 ID → 可安全用作目录名的片段。
+ * 只保留字母数字与 _-：点号也去掉，避免 `..`、隐藏目录之类落在路径里。
+ */
+function safeSlotName(accountId: string): string {
+  return accountId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64) || 'account';
+}
+
 export function feishuTokenFileFor(baseTokenFile: string, accountId?: string): string {
   if (!accountId) return baseTokenFile;
-  // 只保留字母数字与 _-：点号也去掉，避免 `..`、隐藏目录之类落在路径里
-  const safe = accountId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64) || 'account';
-  return join(dirname(baseTokenFile), 'feishu-users', safe, 'token.json');
+  return join(dirname(baseTokenFile), 'feishu-users', safeSlotName(accountId), 'token.json');
+}
+
+/**
+ * 某个账号的接收水位文件（每个账号各自记账，互不覆盖）。
+ *
+ * 不复用令牌目录：水位是「读到哪了」，和凭据是两类东西，分开存便于单独清理
+ * （重新授权不该把已读水位一起丢掉）。
+ */
+export function feishuUserStateFileFor(baseStateFile: string, accountId?: string): string {
+  if (!accountId) return baseStateFile;
+  return join(dirname(baseStateFile), 'feishu-user-state', `${safeSlotName(accountId)}.json`);
+}
+
+/**
+ * 列出**已经授权过飞书本人身份**的账号槽位（按目录扫描，不读任何令牌内容）。
+ *
+ * 接收侧靠它决定「该给哪几个账号起轮询器」：每个有令牌的账号都该收自己的消息，
+ * 而不是所有人共用机器主人那一条会话流。
+ */
+export function listFeishuTokenAccounts(baseTokenFile: string): string[] {
+  const dir = join(dirname(baseTokenFile), 'feishu-users');
+  let entries: string[] = [];
+  try {
+    entries = readdirSync(dir, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name);
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((name) => {
+      try {
+        return statSync(join(dir, name, 'token.json')).isFile();
+      } catch {
+        return false;
+      }
+    })
+    .sort();
 }
 
 // ---------------------------------------------------------------------------
