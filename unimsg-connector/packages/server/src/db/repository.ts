@@ -24,8 +24,8 @@ export interface DlqEntry {
 export interface MessageRepository {
   save(msg: UnifiedMessage): void;
   get(id: string): UnifiedMessage | undefined;
-  /** 按 (platform, externalId) 查重，支撑幂等 */
-  findByExternal(platform: Platform, externalId: string): UnifiedMessage | undefined;
+  /** 按 (platform, ownerId, externalId) 查重，支撑幂等（多账号下同一消息各存一份） */
+  findByExternal(platform: Platform, externalId: string, ownerId?: string): UnifiedMessage | undefined;
   list(filter?: { platform?: Platform; status?: MsgStatus }): UnifiedMessage[];
   update(
     id: string,
@@ -106,7 +106,7 @@ export class InMemoryRepository implements MessageRepository {
 
   save(msg: UnifiedMessage): void {
     this.byId.set(msg.traceId, msg);
-    this.byExternal.set(externalKey(msg.platform, msg.externalId), msg.traceId);
+    this.byExternal.set(externalKey(msg.platform, msg.externalId, msg.ownerId), msg.traceId);
     if (!this.traces.has(msg.traceId)) this.traces.set(msg.traceId, []);
     this.persist();
   }
@@ -115,8 +115,8 @@ export class InMemoryRepository implements MessageRepository {
     return this.byId.get(id);
   }
 
-  findByExternal(platform: Platform, externalId: string): UnifiedMessage | undefined {
-    const id = this.byExternal.get(externalKey(platform, externalId));
+  findByExternal(platform: Platform, externalId: string, ownerId?: string): UnifiedMessage | undefined {
+    const id = this.byExternal.get(externalKey(platform, externalId, ownerId));
     return id ? this.byId.get(id) : undefined;
   }
 

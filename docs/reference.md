@@ -396,7 +396,7 @@ LinkHub 的账号只回答一个问题：**这台机器上「我是谁」**。�
 | `FEISHU_USER_RECEIVE_SECONDS` | 飞书轮询间隔（秒，最小 5、最大 86400，默认 `20`），新消息通常 5–30s 出现 |
 | `FEISHU_USER_CHAT_LIMIT` | 飞书每轮最多检查的会话数（1–100，默认 `20`） |
 | `FEISHU_USER_BACKFILL_HOURS` | 飞书首轮回溯小时数：`0`（默认，只立基线不灌历史）～`720` |
-| `FEISHU_USER_GROUP_SCOPE` | 飞书本人身份下**群聊收哪些消息**：`mention`（默认，只收 @我）/ `all`（群里全部消息）。**赛题层次 2 的验证动作（「把老师拉进群，看到他说话」）必须设 `all`**——群里正常发言通常不带 @，默认口径下收不到。写成其它值会告警并回退 `mention`（绝不误开成「全收」）。与 `DINGTALK_USER_EVENT_KINDS=all-group` 对应 |
+| `FEISHU_USER_GROUP_SCOPE` | 飞书本人身份下**群聊收哪些消息**：`all`（**默认**，群里全部消息）/ `mention`（只收 @我）。默认是 all：统一收件箱的预期是「群里发生的事我能看到」；曾被默认成 mention，导致同事在群里说话而 LinkHub 一片空白。会话聚合已解决刷屏，不需要靠丢消息回避。写成其它值会告警并回退 `all`。与 `DINGTALK_USER_EVENT_KINDS=all-group` 对应 |
 | `FEISHU_USER_STATE_FILE` | 飞书接收水位文件（默认：未设 `DATA_DIR` → `unimsg-connector/.feishu-user-receive.json`；设了 `DATA_DIR` → `${DATA_DIR}/feishu-user-receive.json`，随数据卷持久化；已 gitignore） |
 | `DINGTALK_IDENTITY` | 钉钉身份策略：`auto`（默认，dws 已登录就用本人，否则机器人）/ `bot` / `user`（未登录显式报错） |
 | `DINGTALK_USER_RECEIVE` | 钉钉本人接收开关：`auto` / `true` / `false` |

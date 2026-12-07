@@ -362,7 +362,16 @@ export class MessageService {
     // 防止连接器把事件标成别的平台导致跨平台串数据/去重键错乱
     incoming.platform = platform;
 
-    const existing = this.repo.findByExternal(platform, incoming.externalId);
+    /**
+     * 归属必须先定下来，再查重。
+     *
+     * 幂等键是 (platform, ownerId, externalId)：多账号部署下，同一个群消息会被
+     * 多个账号的轮询读回来，每个账号都该在自己的收件箱看到它。若把归属放到
+     * 去重之后，先入库的账号会独占这条消息，另一个账号被判「重复推送」丢掉。
+     */
+    if (!incoming.ownerId) incoming.ownerId = ownerId ?? this.defaultOwnerId;
+
+    const existing = this.repo.findByExternal(platform, incoming.externalId, incoming.ownerId);
     if (existing) {
       counters.deduped += 1;
       writeTrace(this.repo, existing, 'redelivered', '平台重复推送，幂等忽略');
@@ -392,11 +401,8 @@ export class MessageService {
       return { message: echo, duplicate: true };
     }
 
-    // 平台连接是机器级的：收到的消息默认归属「机器主人」，没有主人时保持无主（等认领）。
-    // `ownerId` 是显式归属（示例消息注入用）：演示消息只应出现在发起人的收件箱，
-    // 不能落到机器主人名下——否则普通账号点了「先体验演示」什么也看不到。
-    if (ownerId && !incoming.ownerId) incoming.ownerId = ownerId;
-    else if (this.defaultOwnerId && !incoming.ownerId) incoming.ownerId = this.defaultOwnerId;
+    // 归属在查重之前就已定下（见上面的幂等段），这里不再重复赋值：
+    // 唯一可能变化的是「无主消息等认领」的路径，由 claimUnowned 单独处理。
 
     this.repo.save(incoming);
     counters.received += 1;
