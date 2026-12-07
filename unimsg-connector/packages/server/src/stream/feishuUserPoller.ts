@@ -39,6 +39,23 @@ import { setFeishuReceiveError } from '../services/identity';
 export const FEISHU_USER_STATE_VERSION = 1;
 /** 请求间最小间隔：飞书按接口 QPS 限流，串行 + 100ms 足够温和 */
 export const REQUEST_GAP_MS = 100;
+/**
+ * 重叠窗口：每轮从「水位 - 2 分钟」开始拉。
+ *
+ * 为什么不能用水位一刀切：飞书的 create_time 不保证严格按时序到达，
+ * 手机端时钟有偏差、消息晚投递都会让新消息的时间戳**早于**水位。
+ * 严格按时间跳过 → 那条消息被永久丢弃（实测：水位推到 23:44，手机消息
+ * 时间戳 23:43 就再也没进来过）。改成有重叠窗口 + 幂等去重：
+ * 宁可多拉一次，也不会漏。
+ */
+export const POLL_OVERLAP_MS = 120_000;
+/**
+ * 新会话首次出现时回溯多久（backfillHours=0 时）。
+ *
+ * 原来「新会话只建基线、不拉历史」：刚建的单聊、刚被拉进的群，
+ * 第一条消息会被当成历史跳过，用户第一眼就是空的。
+ */
+export const NEW_CHAT_BACKFILL_MS = 5 * 60_000;
 
 export interface FeishuUserReceiveState {
   version: typeof FEISHU_USER_STATE_VERSION;
@@ -140,10 +157,10 @@ export function saveUserReceiveState(file: string, state: FeishuUserReceiveState
 // ---------------------------------------------------------------------------
 
 export interface ChatPollPlan {
-  /** 首轮需要「立基线」的会话：只记当前时间为水位，不拉历史 */
+  /** 保留字段：新会话已改为「回溯最近几分钟」，不再只建基线 */
   baseline: FeishuChat[];
   /** 需要拉增量的会话（按最久未检查优先，数量受 chatLimit 限制） */
-  fetch: { chat: FeishuChat; sinceMs: number }[];
+  fetch: { chat: FeishuChat; sinceMs: number; isNew?: boolean }[];
 }
 
 /**
@@ -163,11 +180,14 @@ export function planChatPolling(
   for (const chat of chats) {
     const mark = state.chats[chat.chatId];
     if (typeof mark === 'number' && mark > 0) {
-      candidates.push({ chat, sinceMs: mark, known: true });
+      // 已知会话：从「水位 - 重叠窗口」开始拉，晚到/时钟偏差的消息也能补上；
+      // 重复消息由幂等查重挡掉（见 pollFeishuUserOnce 的 hasMessage 快路径）。
+      candidates.push({ chat, sinceMs: Math.max(0, mark - POLL_OVERLAP_MS), known: true });
     } else if (opts.backfillHours > 0) {
       candidates.push({ chat, sinceMs: now - opts.backfillHours * 3600_000, known: true });
     } else {
-      baseline.push(chat);
+      // 新会话：回溯最近几分钟，而不是「只建基线不拉历史」
+      candidates.push({ chat, sinceMs: Math.max(0, now - NEW_CHAT_BACKFILL_MS), known: false });
     }
   }
   // 基线也要受 chatLimit 限制（会话特别多时分多轮立基线），按 chatId 稳定排序
@@ -177,7 +197,11 @@ export function planChatPolling(
   // 增量会话按水位升序轮转（最久没检查的优先）
   candidates.sort((a, b) => a.sinceMs - b.sinceMs || (a.chat.chatId < b.chat.chatId ? -1 : 1));
   const remaining = Math.max(0, opts.chatLimit - baselinePicked.length);
-  const fetch = candidates.slice(0, remaining).map((c) => ({ chat: c.chat, sinceMs: c.sinceMs }));
+  const fetch = candidates.slice(0, remaining).map((c) => ({
+    chat: c.chat,
+    sinceMs: c.sinceMs,
+    ...(c.known ? {} : { isNew: true }),
+  }));
   return { baseline: baselinePicked, fetch };
 }
 
@@ -209,6 +233,8 @@ export interface PollUserOnceDeps {
   /** 取 user_access_token（会自动续期；失败抛中文错误） */
   getToken: () => Promise<string>;
   ingest: (msg: UnifiedMessage) => Promise<{ duplicate: boolean }>;
+  /** 幂等探测：这条平台消息是否已入库（用于安静跳过已知消息，不写 trace） */
+  hasMessage?: (externalId: string) => boolean;
   /** 单测注入 */
   fetchChats?: typeof fetchUserChats;
   fetchMessages?: typeof fetchChatMessages;
@@ -285,11 +311,14 @@ export async function pollFeishuUserOnce(deps: PollUserOnceDeps): Promise<PollUs
       let maxMark = item.sinceMs;
       for (const raw of batch.messages) {
         const t = Number(raw.create_time);
-        // 拉取按「秒」下取整，水位同一秒的最后一条每轮都会被重新拉回来：
-        // 它已经在上一轮处理过（入库或按规则跳过），这里直接算「已见过」，
-        // 不再 ingest —— 否则每轮重复写 redelivered trace + 全量落盘。
-        if (Number.isFinite(t) && t > 0 && t <= item.sinceMs) {
+        /**
+         * 已知消息的「安静跳过」：不再按时间比水位（那会永久丢掉时间戳早于水位的晚到消息），
+         * 改为按幂等键查一下是否已入库。命中就只计数，不写 trace、不落盘。
+         */
+        const externalId = typeof raw.message_id === 'string' ? raw.message_id.trim() : '';
+        if (externalId && deps.hasMessage?.(externalId)) {
           result.alreadySeen += 1;
+          if (Number.isFinite(t) && t > maxMark) maxMark = t;
           continue;
         }
         const msg = mapFeishuUserMessage(raw, item.chat, deps.state.selfOpenId, {
@@ -314,8 +343,10 @@ export async function pollFeishuUserOnce(deps: PollUserOnceDeps): Promise<PollUs
         }
         if (Number.isFinite(t) && t > maxMark) maxMark = t;
       }
-      // 水位推进到本批「处理过的最后一条」（含按规则跳过的）；空批次不动水位
-      if (maxMark > item.sinceMs) deps.state.chats[item.chat.chatId] = maxMark;
+      // 水位推进到本批「处理过的最后一条」（含按规则跳过的）；空批次不动水位。
+      // 新会话必须推到 `now`：否则下一轮会从「回溯窗口」再算一遍并逐步往前漂移。
+      if (item.isNew) deps.state.chats[item.chat.chatId] = Math.max(maxMark, now());
+      else if (maxMark > item.sinceMs) deps.state.chats[item.chat.chatId] = maxMark;
     } catch (e) {
       result.failedChats += 1;
       onError(`会话 ${item.chat.chatId}（${item.chat.name ?? '未命名'}）`, e);
@@ -393,6 +424,7 @@ export function startFeishuUserPoller(
         getToken: () => feishuUserAuthFor(accountId).accessToken(),
         // 归属跟着通道走：哪个账号的令牌收下来的消息，就归哪个账号
         ingest: (msg) => svc.ingestUnified(Platform.FEISHU, msg, accountId),
+        hasMessage: (externalId) => svc.hasMessage(Platform.FEISHU, externalId, accountId),
         ...(accountId ? { accountId } : {}),
         now: Date.now,
         chatLimit: conf.chatLimit,

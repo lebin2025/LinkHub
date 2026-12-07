@@ -671,6 +671,17 @@ export class MessageService {
   }
 
   /** 新消息归属：ingest 时用（由调用方决定归属谁，默认不归属） */
+  /**
+   * 幂等探测：这条消息是否已经入库（不写 trace、不计数）。
+   *
+   * 轮询器用它安静跳过「已经处理过的消息」：以前按 create_time 比水位跳过，
+   * 结果时间戳早于水位的晚到消息（手机时钟偏差 / 平台延迟投递）被永久丢弃。
+   * 按幂等键查就没有这个问题——已入库的跳过，没入库的补进来。
+   */
+  hasMessage(platform: Platform, externalId: string, ownerId?: string): boolean {
+    return Boolean(this.repo.findByExternal(platform, externalId, ownerId));
+  }
+
   assignOwner(id: string, ownerId: string): void {
     this.repo.update(id, { ownerId } as Partial<UnifiedMessage>);
   }
