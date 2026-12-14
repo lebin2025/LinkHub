@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Platform, MsgStatus, type AutoRule } from '@unimsg/shared';
+import { Platform, MsgStatus, type AutoRule, type OutboundAttachment, type SendOptions, type UnifiedMessage } from '@unimsg/shared';
 import { InMemoryRepository } from '../db/repository';
 import { connectors } from '../connectors/registry';
 import { sentBox } from '../connectors/base';
@@ -247,6 +247,31 @@ test('autoReply：自己发出的消息不触发自动回复', async () => {
   });
   await new Promise((r) => setTimeout(r, 120));
   assert.equal(repo.list()[0].replies, undefined);
+});
+
+test('changeStatus：成员消息的回执用该成员槽位发送（不能落到机器主人令牌上）', async () => {
+  // 回归：sendStatusNote 曾不带 tokenAccount —— 成员的回执会以机器主人口径发出，
+  // 回推落到主人槽位、回声却记在成员槽位，收件箱还会多一条「收到的」回执。
+  const seen: Array<SendOptions | undefined> = [];
+  const capturing = {
+    ...connectors,
+    [Platform.FEISHU]: {
+      ...connectors[Platform.FEISHU],
+      send: (msg: UnifiedMessage, attachments?: OutboundAttachment[], opts?: SendOptions) => {
+        seen.push(opts);
+        return connectors[Platform.FEISHU].send(msg, attachments, opts);
+      },
+    },
+  };
+  const { svc } = makeSvc({ connectors: capturing });
+  svc.setDefaultOwner('owner-A');
+  // 这条消息属于另一个 LinkHub 账号 acc-B（非机器主人 → 走独立槽位）
+  const { message } = await svc.ingest(Platform.FEISHU, feishuSample, 'acc-B');
+
+  const result = await svc.changeStatus(message.traceId, { status: MsgStatus.PROCESSING, notify: true });
+  assert.equal(result.notified, true);
+  assert.equal(seen.length, 1, '回执应调用一次发送');
+  assert.deepEqual(seen[0], { tokenAccount: 'acc-B' }, '回执必须用消息归属账号的槽位');
 });
 
 test('inferPriority：截止 24h 内 > 紧急词 > 低优先级词 > 未判定', () => {

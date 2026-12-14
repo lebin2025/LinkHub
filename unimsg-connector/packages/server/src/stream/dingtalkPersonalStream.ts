@@ -199,6 +199,11 @@ export async function ingestPersonalEvent(
   }
   if (matchEcho({
     platform: Platform.DINGTALK,
+    /**
+     * 钉钉目前是**机器级单登录**（dws），整机只有一个账号槽位，所以这里不传 account
+     * （等于默认槽位）。将来支持多账号时，这里必须传本流所属的账号，
+     * 否则 A 发出的消息会被 B 的回推误判成回声吞掉——飞书已经踩过这个坑。
+     */
     conversationId: evt.conversationId,
     text: evt.content,
     // 文件消息回推的正文是 `[文件] 名称 fileId: …`，文本对不上；按附件名兜底匹配

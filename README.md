@@ -162,11 +162,11 @@ Node.js ≥ 20 · TypeScript · Express 4 + ws · React 18 + Vite 5 + Ant Design
 
 **钉钉本人身份**依赖官方 `dws`（共创阶段），需要企业管理员开「CLI 访问管理」并完成首次真人授权。凭据绑定设备，不能跨机复制。
 
-**飞书本人接收是轮询**（默认 20s，延迟通常 5–30s），只能读本人可见的会话；权限要管理员开通并生效。
+**飞书本人接收是轮询**（默认 **5s** 一轮、3 路并发，延迟通常 **5–8s**；可设 `FEISHU_USER_RECEIVE_SECONDS`，下限 5s）。**用户身份没有推送通道**（飞书只给应用/机器人推事件），所以秒级实时做不到——这是平台限制，不是配置问题。只能读本人可见的会话；权限要管理员开通并生效。群聊口径默认**收全部**（`FEISHU_USER_GROUP_SCOPE=mention` 可改为只收 @我）。
 
 **邮箱**走 IMAP 加授权码，附件可直接在 LinkHub 内下载（后端按邮件 UID 重取原信解析附件）；企业邮箱如果关了 IMAP，得先开通。
 
-**持久化**默认开启：消息 / 回放 / 自动回复规则落到 `unimsg-connector/.linkhub-data/`，重启不丢（设了 `DATA_DIR`/`DATA_FILE` 的存量部署不受影响，`DATA_FILE=none` 可退回纯内存）。PostgreSQL / Redis 只提供了 DDL 和仓储接口，没有接入运行时。
+**持久化**默认开启：没设 `DATA_DIR` 时落到 `unimsg-connector/.linkhub-data/`；**设了 `DATA_DIR` 就落在该目录**（本机当前实际用的是 `DATA_DIR=data`，所以产物在 `unimsg-connector/data/`：`linkhub-state.json`、`users.json`、`mail-accounts.json`、`feishu-user-token.json` 等——排查时别去 `.linkhub-data/` 找）。重启不丢，`DATA_FILE=none` 可退回纯内存。PostgreSQL / Redis 只提供了 DDL 和仓储接口，没有接入运行时。
 
 **OCR** 是占位实现，赛题 A 不依赖它。
 

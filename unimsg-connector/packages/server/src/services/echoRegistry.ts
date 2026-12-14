@@ -28,6 +28,15 @@ const MAX_SENT_RECORDS = 200;
 
 export interface SentRecord {
   platform: string;
+  /**
+   * 发送时用的账号槽位（多账号部署）；不传 = 默认槽位（机器主人 / 单用户部署）。
+   *
+   * 必须与 matchEcho 的 account 对齐：这张表曾经是全局的，A 账号发出的消息
+   * 会被 B 账号的回推误判成回声直接吞掉（表现为"两个账号互相看不到对方发的内容"）。
+   * 飞书 `recentOutbound` 已按槽位隔离，这里补齐；钉钉多账号落地时，
+   * 事件流也必须把 account 传进 matchEcho。
+   */
+  account?: string;
   conversationId?: string;
   /** 归一化后的文本（去首尾空白 + 折叠内部空白） */
   text: string;
@@ -51,6 +60,8 @@ export interface SentRecord {
 
 export interface EchoMatchInput {
   platform: string;
+  /** 这条回推属于哪个账号槽位（不传 = 默认槽位）；必须与 SentRecord.account 一致才算回声 */
+  account?: string;
   conversationId?: string;
   text: string;
   /** 本次回推消息的附件名（用于纯附件消息的回声识别） */
@@ -90,11 +101,13 @@ export function rememberSent(record: SentRecord): void {
 }
 
 /**
- * 匹配回声：同平台 + 同会话 + 同文本 + 时间窗内。
- * 只按文本去重是错误的（同一句话发两次是合法的），必须三者同时命中。
+ * 匹配回声：同**账号槽位** + 同平台 + 同会话 + 同文本 + 时间窗内。
+ * 只按文本去重是错误的（同一句话发两次是合法的），必须同时命中。
+ * 槽位不同一律不算回声：A 账号发出的消息对 B 账号来说是别人的新消息。
  */
 export function matchEcho(input: EchoMatchInput): SentRecord | undefined {
   const now = input.now ?? Date.now();
+  const account = input.account ?? '';
   const text = normalizeEchoText(input.text);
   const files = (input.fileNames ?? []).map(normalizeFileName).filter(Boolean);
   // 纯附件消息没有文本：只看文件名，否则永远判不出回声
@@ -102,6 +115,8 @@ export function matchEcho(input: EchoMatchInput): SentRecord | undefined {
   for (let i = sent.length - 1; i >= 0; i -= 1) {
     const rec = sent[i];
     if (rec.platform !== input.platform) continue;
+    // 槽位不同 = 别人发的，绝不能当回声吞掉
+    if ((rec.account ?? '') !== account) continue;
     if (now - rec.at > ECHO_WINDOW_MS || now < rec.at - ECHO_WINDOW_MS) continue;
     if (rec.conversationId && input.conversationId && rec.conversationId !== input.conversationId) continue;
     const textHit = Boolean(text) && rec.text === text;

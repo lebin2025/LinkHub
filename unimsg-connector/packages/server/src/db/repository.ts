@@ -55,7 +55,8 @@ interface Snapshot {
 
 export class InMemoryRepository implements MessageRepository {
   private byId = new Map<string, UnifiedMessage>();
-  private byExternal = new Map<string, string>(); // `${platform}:${externalId}` -> traceId
+  // `${platform}:${ownerId ?? ''}:${externalId}` -> traceId（见 core/idempotency.ts）
+  private byExternal = new Map<string, string>();
   private traces = new Map<string, TraceEntry[]>();
   private dlq: DlqEntry[] = [];
 

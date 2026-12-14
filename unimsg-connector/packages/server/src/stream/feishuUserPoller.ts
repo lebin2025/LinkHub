@@ -7,7 +7,8 @@
  * 水位与首轮策略（对齐 stream/mailPoller.ts 的成熟做法）：
  *  - 水位文件默认 `unimsg-connector/.feishu-user-receive.json`（已 gitignore），
  *    结构 `{version:1, selfOpenId, chats:{<chatId>: <最后消息 create_time 毫秒>}}`，原子写；
- *  - 首轮 `FEISHU_USER_BACKFILL_HOURS=0`：只把每个会话水位设为「当前时间」，**不灌历史**；
+ *  - 首轮 `FEISHU_USER_BACKFILL_HOURS=0`：新会话回溯最近几分钟（`NEW_CHAT_BACKFILL_MS`），
+ *    不灌整段历史——刚建的单聊/刚被拉进的群，第一条消息不能被当历史丢掉；
  *    >0：从 N 小时前开始拉（演示回溯用）；
  *  - 水位只按「实际处理到的最后一条消息」推进（毫秒），拉取时下取整到秒并允许边界重复
  *    （同一条消息由 externalId 幂等去重），绝不因为秒级取整漏消息；
@@ -281,9 +282,10 @@ export async function pollFeishuUserOnce(deps: PollUserOnceDeps): Promise<PollUs
   const token = await deps.getToken();
   const fetchOpts: FeishuUserReceiveOptions = { ...deps.fetchOptions, baseUrl: config.platforms.feishu.baseUrl };
   /**
-   * 群聊口径：默认只收 @我（会话列表不被闲聊刷满）；
-   * FEISHU_USER_GROUP_SCOPE=all 时收群里全部消息——赛题层次 2 的验证动作
-   * 「把老师拉进群，看到他说话」必须依赖这个口径，否则永远收不到。
+   * 群聊口径：**默认收全部**（统一收件箱要看得见群里发生的事）；
+   * 只有显式设 `FEISHU_USER_GROUP_SCOPE=mention` 才只收 @我。
+   * 默认曾是 mention，导致赛题层次 2 的验证动作「把老师拉进群，看到他说话」
+   * 完全收不到——已改掉，别再改回去。
    */
   const onlyMentionMe = deps.onlyMentionMe ?? config.identity.feishu.groupScope === 'mention';
 

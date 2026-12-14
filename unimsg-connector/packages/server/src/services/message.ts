@@ -337,6 +337,8 @@ export class MessageService {
   private absorbEcho(platform: Platform, incoming: UnifiedMessage): UnifiedMessage | undefined {
     const rec = matchEcho({
       platform,
+      // 回声必须同账号：A 发出的消息对 B 来说是别人的新消息，不能被吞
+      account: this.tokenAccountOf(incoming.ownerId),
       conversationId: incoming.conversation?.id,
       text: incoming.body,
       fileNames: incoming.attachments?.map((a) => a.name),
@@ -967,6 +969,8 @@ export class MessageService {
       if (result.mode === 'real') {
         rememberSent({
           platform: cur.platform,
+          // 用哪个账号的令牌发出的，回声就只对那个账号生效
+          account: tokenAccount,
           conversationId: cur.conversation?.id,
           text: normalizeEchoText(cur.reply ?? cur.body),
           // 纯附件消息没有文本，必须登记文件名，否则平台回推时认不出是自己发的
@@ -1196,11 +1200,20 @@ export class MessageService {
     };
     // 回执是尽力而为的旁路通知：单次尝试（限流仍生效），不走业务回写的退避重试——
     // 否则 PATCH /status 在最坏情况（限流等待 + 1/2/4s 退避 + 平台超时）下可挂 20s+
-    const result = await this.limiter.sendOnce(m.platform, () => connector.send(outgoing, []));
+    /**
+     * 用谁的平台授权：与 processSend 同一口径——机器主人走默认槽位，其他账号各用各的。
+     * 必须与下面回声登记的 account 一致，否则会出现两个真实故障：
+     *  1) 成员的状态回执以「机器主人」身份发出（发错人，且可能发进主人不在的会话）；
+     *  2) 回推落到主人槽位、回声却记在成员槽位上 → 匹配不上，收件箱多一条「收到的」回执。
+     */
+    const tokenAccount = this.tokenAccountOf(m.ownerId);
+    const result = await this.limiter.sendOnce(m.platform, () => connector.send(outgoing, [], { tokenAccount }));
     // 真实回执也会被平台回推：登记到回声表，避免收件箱里多出一条「收到的」系统消息
     if (result.mode === 'real') {
       rememberSent({
         platform: m.platform,
+        // 回执走的是这条消息归属账号的令牌，回声同样只对该账号生效
+        account: tokenAccount,
         conversationId: m.conversation?.id,
         text: normalizeEchoText(text),
         at: Date.now(),

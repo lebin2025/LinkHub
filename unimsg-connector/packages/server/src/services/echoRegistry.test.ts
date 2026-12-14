@@ -45,6 +45,32 @@ describe('echoRegistry · 回声匹配', () => {
     );
   });
 
+  it('回声按账号槽位隔离：A 发的不算 B 的回声（否则多账号会互相吞消息）', () => {
+    const now = 3_000_000;
+    rememberSent({
+      platform: 'dingtalk',
+      account: 'acc-a',
+      conversationId: 'c',
+      text: '收到',
+      at: now,
+    });
+
+    // 同一账号：命中
+    assert.ok(matchEcho({
+      platform: 'dingtalk', account: 'acc-a', conversationId: 'c', text: '收到', now: now + 1_000,
+    }));
+    // 另一个账号：绝不命中（这是别人的新消息）
+    assert.equal(
+      matchEcho({ platform: 'dingtalk', account: 'acc-b', conversationId: 'c', text: '收到', now: now + 1_000 }),
+      undefined,
+    );
+    // 默认槽位同样不命中
+    assert.equal(
+      matchEcho({ platform: 'dingtalk', conversationId: 'c', text: '收到', now: now + 1_000 }),
+      undefined,
+    );
+  });
+
   it('同一句话发两次：两条登记各自可被匹配（不能只按文本去重）', () => {
     const now = 3_000_000;
     rememberSent({ platform: 'dingtalk', conversationId: 'c', text: '在吗', at: now });
