@@ -381,6 +381,17 @@ export const config = {
     /** 用户是否显式设置了 MAIL_ENABLED（区分「用户关闭」与「没配账号」，避免误导日志） */
     enabledExplicit: process.env.MAIL_ENABLED !== undefined,
     pollMs: Math.max(5, Number(process.env.MAIL_POLL_SECONDS ?? 45)) * 1000,
+    /**
+     * 历史邮件补拉上限（天）：停机很久后重启只补最近 N 天的邮件，更早的只推进水位不入库。
+     * 0 = 不限制（兼容旧行为）；默认 7 天，避免一次灌入几个月的历史/验证码/营销邮件。
+     * 可用 MAIL_MAX_AGE_DAYS 覆盖。
+     */
+    maxAgeDays: (() => {
+      const raw = process.env.MAIL_MAX_AGE_DAYS;
+      if (raw === undefined || raw.trim() === '') return 7;
+      const n = Number(raw);
+      return Number.isFinite(n) && n >= 0 ? n : 7;
+    })(),
     accounts: mailParsed.accounts,
     issues: mailParsed.issues,
   },

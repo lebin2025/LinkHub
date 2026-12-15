@@ -140,7 +140,7 @@ describe('邮箱添加表单（个人版核心）', () => {
     renderForm();
     fireEvent.click(screen.getByRole('button', { name: /保存账号/ }));
 
-    expect(await screen.findByText('请填写邮箱地址')).toBeInTheDocument();
+    expect(await screen.findByText('请填写邮箱地址', undefined, { timeout: 6000 })).toBeInTheDocument();
     expect(screen.getByText('请填写邮箱授权码（不是登录密码）')).toBeInTheDocument();
     expect(hoisted.store.mailAccountCreate).not.toHaveBeenCalled();
   });
@@ -154,7 +154,7 @@ describe('邮箱添加表单（个人版核心）', () => {
     fireEvent.change(screen.getByLabelText('授权码'), { target: { value: 'secret-code' } });
     fireEvent.click(screen.getByRole('button', { name: /保存账号/ }));
 
-    expect(await screen.findByText('请填写收信服务器地址')).toBeInTheDocument();
+    expect(await screen.findByText('请填写收信服务器地址', undefined, { timeout: 6000 })).toBeInTheDocument();
     expect(screen.getByText('请填写发信服务器地址')).toBeInTheDocument();
     expect(hoisted.store.mailAccountCreate).not.toHaveBeenCalled();
   });

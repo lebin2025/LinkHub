@@ -65,7 +65,8 @@ export function buildDemoSample(
             message_id: messageId,
             message_type: 'text',
             content: JSON.stringify({ text }),
-            sender: { sender_id: { user_id: sample.from } },
+            // 真实飞书事件 sender 只有 id；演示样例额外带 name，让列表显示中文名而不是 id
+            sender: { sender_id: { user_id: sample.from }, name: sample.name },
           },
         },
       },

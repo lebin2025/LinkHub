@@ -483,6 +483,17 @@ export function mapFeishuUserMessage(
 
   const senderId = typeof sender.id === 'string' && sender.id ? sender.id : 'unknown';
   const conversationType = chat.chatMode === 'p2p' ? 'p2p' : 'group';
+  /**
+   * 单聊的对方姓名可直接从会话名拿到（如「与张三的单聊」→ 张三），无需通讯录权限；
+   * 群聊里其他人的姓名仍依赖飞书通讯录权限（拿不到时保留 open_id，由前端按 ID 兜底展示）。
+   */
+  const senderName = (() => {
+    if (conversationType !== 'p2p' || !chat.name) return senderId;
+    const m = chat.name.match(/^与(.+?)的(?:单聊|对话|聊天)$/);
+    if (m?.[1]) return m[1];
+    if (/^(oc_|ou_|oc_|om_)/.test(chat.name)) return senderId;
+    return chat.name;
+  })();
 
   /**
    * 群聊只收「@我」：用户身份能看到自己所在全部群的普通消息，
@@ -504,7 +515,7 @@ export function mapFeishuUserMessage(
     platform: Platform.FEISHU,
     // 裸 message_id：与机器人事件的 open_message_id 同空间，双通道幂等去重（契约 §5）
     externalId: messageId,
-    sender: { id: senderId, name: senderId },
+    sender: { id: senderId, name: senderName },
     conversation: { id: chat.chatId, type: conversationType, ...(chat.name ? { title: chat.name } : {}) },
     type,
     body,

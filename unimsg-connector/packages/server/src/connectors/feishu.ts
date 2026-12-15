@@ -144,6 +144,7 @@ export function receive(raw: unknown): UnifiedMessage {
   // 真实飞书事件 sender 与 message 平级（在 event 层）；旧样例把 sender 放在 message 内，两者都兼容
   const sender = e?.sender ?? m?.sender ?? {};
   const senderId = sender?.sender_id?.open_id ?? sender?.sender_id?.user_id ?? 'unknown';
+  const senderName = typeof sender?.name === 'string' && sender.name.trim() ? sender.name.trim() : senderId;
   const now = new Date().toISOString();
   const kind = m.message_type;
   const type = kind === 'image' || kind === 'sticker'
@@ -204,7 +205,7 @@ export function receive(raw: unknown): UnifiedMessage {
     traceId: genTraceId(),
     platform: Platform.FEISHU,
     externalId: m.message_id ?? 'unknown',
-    sender: { id: senderId, name: senderId },
+    sender: { id: senderId, name: senderName },
     conversation: chatId
       ? { id: String(chatId), type: chatType === 'p2p' ? 'p2p' : 'group' }
       : undefined,

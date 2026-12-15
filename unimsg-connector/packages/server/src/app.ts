@@ -24,6 +24,7 @@ import { contactsRouter } from './routes/contacts';
 import { autoRulesRouter } from './routes/autoRules';
 import { ingestRouter } from './routes/ingest';
 import { statsRouter } from './routes/stats';
+import { dlqRouter } from './routes/dlq';
 import { diagnosticsRouter } from './routes/diagnostics';
 import { doctorRouter, type DoctorRouterDeps } from './routes/doctor';
 import type { AutoRuleStore } from './services/autoReply';
@@ -141,6 +142,7 @@ export function createApp(svc: MessageService, options: CreateAppOptions = {}) {
   app.use('/api', apiAuth, wechatBridgeRouter(undefined, ownerOnly(svc)));  // 通用接入：任何外部采集器按统一格式推消息进来，与平台 webhook 共用幂等/trace/富化链路
   app.use('/api', apiAuth, ingestRouter(svc));
   // 只读诊断摘要：进程内状态，不发任何出站请求
+  app.use('/api', apiAuth, dlqRouter(svc)); // 死信队列：查看 + 重试（成员仅自己的）
   app.use('/api', apiAuth, diagnosticsRouter(machineOwnerOnly(svc))); // 只读诊断含全机账号/计数：仅主人（守卫挂在具体路由上）
   // 一键自检（账号页数据源）：必须挂在下面的 404 兜底之前
   app.use('/api', apiAuth, doctorRouter({ ...options.doctor, guard: machineOwnerOnly(svc) })); // 自检会真实探测邮箱/平台：仅主人（守卫挂在具体路由上）

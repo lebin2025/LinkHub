@@ -518,3 +518,40 @@ test('已修复-F5：真实快照的数据健康——单条消息的重复投�
   }
   assert.ok(worst <= 50, `trace ${String(worstId).slice(0, 8)} 累计 redelivered ${worst} 条，疑似轮询写放大缺陷`);
 });
+
+// ============================================================================
+// 六、P1 重要短板回归（真实接口）
+// ============================================================================
+
+test('P1-3 死信队列：成员列表看不到主人/历史无归属的失败消息，也不能重试他人死信', async () => {
+  assert.ok(userB, '需要第二账号');
+  const list = await http(main(), 'GET', '/api/dlq', { token: userB.token });
+  assert.equal(list.status, 200);
+  assert.equal(list.json?.ok, true);
+  assert.deepEqual(list.json?.data?.items, [], '成员应看不到机器主人名下的死信');
+
+  // 从真实快照取一条历史死信的 ID（无归属，属于机器级），成员重试必须被权限拦截 403
+  const dlq = Array.isArray(ctx.snapshot.dlq) ? ctx.snapshot.dlq : [];
+  const legacyId = dlq.map((d) => d?.id ?? d?.payload?.traceId).find((id) => typeof id === 'string' && id);
+  assert.ok(legacyId, '前置条件：真实快照应含至少一条死信记录');
+  const retry = await http(main(), 'POST', `/api/dlq/${encodeURIComponent(legacyId)}/retry`, { token: userB.token });
+  assert.equal(retry.status, 403, `成员重试他人死信应 403，实际 ${retry.status}：${retry.text.slice(0, 160)}`);
+});
+
+test('P1-2/P1-9 自检与诊断仅主人可用：成员调 /api/doctor 与 /api/doctor/summary 返回 403', async () => {
+  assert.ok(userB, '需要第二账号');
+  const doctor = await http(main(), 'GET', '/api/doctor', { token: userB.token });
+  assert.equal(doctor.status, 403, `成员不应能触发真实邮箱/平台自检，实际 ${doctor.status}`);
+  const summary = await http(main(), 'GET', '/api/doctor/summary', { token: userB.token });
+  assert.equal(summary.status, 403, `成员不应能读全机诊断摘要，实际 ${summary.status}`);
+});
+
+test('P0-1 成员邮箱边界：未添加自己邮箱时用邮箱发送返回 400 中文可操作提示（不发送任何真实邮件）', async () => {
+  assert.ok(userB, '需要第二账号');
+  const r = await http(main(), 'POST', '/api/messages/compose', {
+    token: userB.token,
+    body: { platform: 'mail', conversationId: 'nobody@example.com', text: '__acceptance_no_own_mailbox__' },
+  });
+  assert.equal(r.status, 400, `成员无自有邮箱时应 400，实际 ${r.status}：${r.text.slice(0, 160)}`);
+  assert.match(r.json?.error ?? '', /还没有可用的邮箱账号/, '应提示先添加自己的邮箱账号');
+});

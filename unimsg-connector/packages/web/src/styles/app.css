@@ -11565,3 +11565,49 @@ html.vt-morph .detail {
   margin: 0 0 4px 2px;
   line-height: 1.2;
 }
+
+/* 死信队列（P1-3）：失败消息列表 + 重试 */
+.stats-panel--dlq {
+  margin-top: 16px;
+}
+.dlq-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dlq-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.25));
+  border-radius: 10px;
+}
+.dlq-item__main {
+  min-width: 0;
+  flex: 1;
+}
+.dlq-item__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  opacity: 0.8;
+}
+.dlq-item__platform {
+  font-weight: 600;
+}
+.dlq-item__preview {
+  margin-top: 4px;
+  word-break: break-word;
+}
+.dlq-item__reason {
+  margin-top: 4px;
+  font-size: 12px;
+  opacity: 0.75;
+  word-break: break-word;
+}

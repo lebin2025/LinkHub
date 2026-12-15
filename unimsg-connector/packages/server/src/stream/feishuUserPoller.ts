@@ -414,6 +414,8 @@ export function startFeishuUserPoller(
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
   let running = false;
+  /** 授权失效/权限不足时暂停轮询 60s，避免每 5s 空转打平台接口（授权恢复后自动继续） */
+  let pausedUntil = 0;
   const reportedErrors = new Set<string>();
 
   const loaded = loadUserReceiveState(stateFile);
@@ -436,7 +438,7 @@ export function startFeishuUserPoller(
   };
 
   const pollOnce = async (): Promise<void> => {
-    if (stopped || running) return;
+    if (stopped || running || Date.now() < pausedUntil) return;
     running = true;
     try {
       const result = await pollFeishuUserOnce({
@@ -486,6 +488,7 @@ export function startFeishuUserPoller(
       }
       if (e instanceof FeishuUserReceiveError && (e.kind === 'permission' || e.kind === 'auth')) {
         setFeishuReceiveError(e.message);
+        pausedUntil = Date.now() + 60_000;
       }
     } finally {
       running = false;

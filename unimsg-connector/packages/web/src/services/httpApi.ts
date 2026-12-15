@@ -30,6 +30,7 @@ import type {
   ContactDirectory,
   ContactPeople,
   DoctorReport,
+  DlqItem,
   PublicUser,
   DingtalkLoginOptions,
   DingtalkLoginStart,
@@ -258,6 +259,20 @@ export class HttpApi implements MessageApi {
   async stats(): Promise<StatsOverview> {
     const body = await this.request<{ data: StatsOverview }>('/api/stats/overview');
     return body.data;
+  }
+
+  async listDlq(): Promise<{ items: DlqItem[]; total: number }> {
+    const body = await this.request<{ data?: { items?: DlqItem[]; total?: number } }>('/api/dlq');
+    const items = body.data?.items ?? [];
+    return { items, total: body.data?.total ?? items.length };
+  }
+
+  async retryDlq(id: string): Promise<{ traceId?: string }> {
+    const body = await this.request<{ data?: { traceId?: string } }>(
+      `/api/dlq/${encodeURIComponent(id)}/retry`,
+      { method: 'POST' },
+    );
+    return body.data ?? {};
   }
 
   /**

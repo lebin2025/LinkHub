@@ -270,3 +270,23 @@ test('mapFeishuUserMessage：onlyMentionMe=false 时群聊保留全量（排障�
   });
   assert.ok(msg);
 });
+
+test('单聊发送者姓名：从会话名「与张三的单聊」解析出真实姓名；群聊无权限时保留 open_id', () => {
+  const p2pMsg = mapFeishuUserMessage(raw(), chatP2p, undefined);
+  assert.ok(p2pMsg);
+  assert.equal(p2pMsg.sender.id, 'ou_sender');
+  assert.equal(p2pMsg.sender.name, '张三', '单聊不应把 open_id 当姓名展示');
+
+  const groupChat: FeishuChat = { chatId: 'oc_group_1', name: '项目群', chatMode: 'group' };
+  const groupMsg = mapFeishuUserMessage(raw({ chat_id: 'oc_group_1' }), groupChat, undefined);
+  assert.ok(groupMsg);
+  assert.equal(groupMsg.sender.name, 'ou_sender', '群聊拿不到通讯录姓名时保留 open_id（前端按 ID 兜底展示）');
+});
+
+test('示例消息（飞书）的发送者带中文名，不再把示例 id 截成姓名', async () => {
+  const { buildDemoSample } = await import('@unimsg/shared');
+  const { body } = buildDemoSample('feishu' as never, 0);
+  const sender = (body as { event: { message: { sender: { name?: string; sender_id: { user_id?: string } } } } }).event.message.sender;
+  assert.equal(sender.sender_id.user_id, 'zhangsan');
+  assert.equal(sender.name, '张三');
+});

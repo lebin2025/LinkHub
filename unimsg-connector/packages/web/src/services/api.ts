@@ -319,6 +319,15 @@ export interface AccountInfo {
   identity?: PlatformIdentityView;
 }
 
+/** 死信队列条目（GET /api/dlq；失败消息可查看并重试） */
+export interface DlqItem {
+  id: string;
+  platform: Platform;
+  reason: string;
+  at: string;
+  preview: string;
+}
+
 export interface HealthInfo {
   received: number;
   deduped: number;
@@ -623,6 +632,9 @@ export interface MessageApi {
   runDoctor?(): Promise<DoctorReport>;
   /** 统计看板 */
   stats?(): Promise<StatsOverview>;
+  /** 死信队列（失败消息列表/重试）：真实后端提供；Mock 无此接口时页面隐藏该区块 */
+  listDlq?(): Promise<{ items: DlqItem[]; total: number }>;
+  retryDlq?(id: string): Promise<{ traceId?: string }>;
   /** 注册：成功后直接拿到会话令牌（后端同时登录）+ 一次性恢复码 */
   register(input: { username: string; password: string; displayName?: string; signupCode?: string }): Promise<{ user: PublicUser; token: string; recoveryCode: string }>;
   /** 登录：返回会话令牌 + 公开用户信息 */

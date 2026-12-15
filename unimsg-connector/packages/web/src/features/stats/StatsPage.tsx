@@ -18,8 +18,9 @@ import { saveBlobAsFile } from '../../utils/download';
 import { dailyTrend, messagesToCsv, statsExportFilename, statsToMarkdown } from '../../utils/export';
 import type { DailyTrendPoint } from '../../utils/export';
 import type { StatsOverview } from '../../types';
+import type { DlqItem } from '../../services/api';
 import { useAppState } from '../../hooks/useAppState';
-import { store } from '../../store';
+import { services, store } from '../../store';
 
 /** 趋势图的画布尺寸（viewBox 内部单位，与 CSS 像素无关，svg 等比缩放） */
 const TREND_W = 560;
@@ -133,11 +134,22 @@ export function StatsPage() {
   // 趋势与导出都吃 store 里的消息列表：看板不再只依赖 stats 接口的聚合数
   const { messages } = useAppState();
   const [trendDays, setTrendDays] = useState<7 | 30>(7);
+  // 死信队列：失败消息列表 + 重试（P1-3）；Mock 无该接口时为空列表
+  const [dlqItems, setDlqItems] = useState<DlqItem[]>([]);
+  const [dlqBusyId, setDlqBusyId] = useState<string | null>(null);
+  const [dlqNotice, setDlqNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setData(await store.loadStats());
+      const [stats, dlq] = await Promise.all([
+        store.loadStats(),
+        services.api.listDlq
+          ? services.api.listDlq().catch(() => ({ items: [] as DlqItem[], total: 0 }))
+          : Promise.resolve({ items: [] as DlqItem[], total: 0 }),
+      ]);
+      setData(stats);
+      setDlqItems(dlq.items ?? []);
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : '统计加载失败');
@@ -145,6 +157,21 @@ export function StatsPage() {
       setLoading(false);
     }
   }, []);
+
+  async function retryDlqEntry(id: string): Promise<void> {
+    if (!services.api.retryDlq || dlqBusyId) return;
+    setDlqBusyId(id);
+    setDlqNotice(null);
+    try {
+      await services.api.retryDlq(id);
+      setDlqNotice('已重新加入发送队列，发送结果稍后在看板/收件箱更新。');
+      await load();
+    } catch (e) {
+      setDlqNotice(e instanceof Error ? e.message : '重试失败，请稍后再试');
+    } finally {
+      setDlqBusyId(null);
+    }
+  }
 
   useEffect(() => {
     void load();
@@ -305,6 +332,44 @@ export function StatsPage() {
           </Spin>
         </section>
       </div>
+
+      {services.api.listDlq && (
+        <section className="stats-panel stats-panel--dlq" aria-label="发送失败待处理">
+          <header className="stats-panel__head">
+            <div className="stats-panel__titles">
+              <h2 className="stats-panel__title">发送失败待处理 · 死信队列</h2>
+              <p className="stats-panel__sub">发送彻底失败的消息会留在这里，可查看原文并重试</p>
+            </div>
+          </header>
+          {dlqNotice && <Alert type="info" showIcon message={dlqNotice} style={{ marginBottom: 10 }} />}
+          {dlqItems.length === 0 ? (
+            <p className="stats-panel__empty">暂无失败待处理消息</p>
+          ) : (
+            <ul className="dlq-list">
+              {dlqItems.map((item) => (
+                <li key={item.id || `${item.at}-${item.preview}`} className="dlq-item">
+                  <div className="dlq-item__main">
+                    <div className="dlq-item__head">
+                      <span className="dlq-item__platform">{platformMeta(item.platform).name}</span>
+                      <span className="dlq-item__time">{new Date(item.at).toLocaleString()}</span>
+                    </div>
+                    <div className="dlq-item__preview">{item.preview || '（无文本预览）'}</div>
+                    <div className="dlq-item__reason" title={item.reason}>{item.reason}</div>
+                  </div>
+                  <Button
+                    size="small"
+                    loading={dlqBusyId === item.id}
+                    disabled={!item.id || (!!dlqBusyId && dlqBusyId !== item.id)}
+                    onClick={() => void retryDlqEntry(item.id)}
+                  >
+                    重试
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
 
       {data && (
         <p className="stats-foot auto-reply-page__hint">

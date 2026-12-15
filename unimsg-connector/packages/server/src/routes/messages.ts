@@ -322,8 +322,13 @@ export function messagesRouter(svc: MessageService) {
     const caller = (req as AuthedRequest).user;
     const ownerId = machineOwnerId(svc);
     if (caller && ownerId && caller.id !== ownerId) {
-      res.status(403).json({ ok: false, error: '只有机器主人可以主动发起发送；请让主人账号操作' });
-      return;
+      // 多账号（P0-1）：成员只能用**自己名下的邮箱**主动发信（归属校验在 service.compose 里做）；
+      // 飞书/钉钉/微信仍是机器级连接，只有机器主人能主动发起。
+      const platform = String((req.body as { platform?: unknown })?.platform ?? '');
+      if (platform !== Platform.MAIL) {
+        res.status(403).json({ ok: false, error: '只有机器主人可以主动发起发送；成员请先添加自己的邮箱账号，用邮箱发送' });
+        return;
+      }
     }
     let request;
     try {

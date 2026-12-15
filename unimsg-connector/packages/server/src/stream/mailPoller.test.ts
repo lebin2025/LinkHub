@@ -408,3 +408,41 @@ test('reloadMailPoller / stopMailPoller：未启动轮询时安全 no-op（个�
   assert.equal(reloadMailPoller('单测-未启动'), false);
   stopMailPoller(); // 幂等
 });
+
+test('补拉时间窗：maxAgeDays 只入库最近 N 天的邮件，更早的跳过但水位照常推进', async () => {
+  const now = Date.now();
+  const oldDate = new Date(now - 30 * 86_400_000).toUTCString();
+  const recentDate = new Date(now - 60_000).toUTCString();
+  const mk = (uid: number, date: string) => Buffer.from([
+    `From: someone${uid}@example.com`,
+    'To: me@qq.com',
+    `Subject: mail ${uid}`,
+    `Message-ID: <m${uid}@example.com>`,
+    `Date: ${date}`,
+    '',
+    `body ${uid}`,
+  ].join('\r\n'), 'utf8');
+  const mails = [
+    { uid: 301, raw: mk(301, oldDate) },
+    { uid: 302, raw: mk(302, recentDate) },
+    { uid: 303, raw: mk(303, oldDate) },
+  ];
+  const fetch: MailFetchFn = async (sinceUid) => ({
+    mails: sinceUid === null ? [] : mails.filter((m) => m.uid > sinceUid),
+    maxUid: 303,
+  });
+  const spy = makeIngest();
+  const r = await pollMailFolder({
+    account: ACCOUNT,
+    folder: 'INBOX',
+    last: { uid: 300 },
+    fetch,
+    ingest: spy.ingest,
+    maxAgeDays: 7,
+    nowMs: () => now,
+  });
+  assert.deepEqual(spy.uids, [302], '只入库最近 7 天内的邮件');
+  assert.equal(r.added, 1);
+  assert.equal(r.skippedOld, 2, '两封超期历史邮件应计入 skippedOld');
+  assert.equal(r.watermark.uid, 303, '跳过的邮件水位也要推进，避免下轮重复解析');
+});

@@ -85,7 +85,11 @@ function isOut(m: UnifiedMessage): boolean {
 function senderLabel(m: UnifiedMessage): string {
   const raw = (m.sender?.name ?? '').trim();
   const id = (m.sender?.id ?? '').trim();
-  const looksLikeId = /^(ou_|on_|u_|cli_)/.test(raw) || raw === id;
+  // 只把真正像平台 ID 的值（open_id / 应用 ID / 长 UUID）当 ID；
+  // 真实姓名（即使是英文名、且恰好等于 sender.id）原样显示，避免「张三」被截成「· 三」。
+  const looksLikeId = /^(ou_|on_|u_|cli_)/.test(raw)
+    || /^[0-9a-f]{8}-[0-9a-f-]{12,}$/i.test(raw)
+    || /^(oc_|om_|cid)/.test(raw);
   if (raw && !looksLikeId) return raw;
   const tail = (id || raw).slice(-6);
   if (!tail) return '未知发送者';

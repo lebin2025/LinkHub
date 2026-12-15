@@ -175,6 +175,10 @@ export interface PollMailFolderArgs {
   onUidValidityChange?: (from: number, to: number) => void;
   perRound?: number;
   maxBatches?: number;
+  /** 只入库最近 N 天的邮件（0/缺省 = 不限制）；更早的邮件只推进水位、不 ingest */
+  maxAgeDays?: number;
+  /** 边界测试注入当前时间（毫秒），缺省 Date.now() */
+  nowMs?: () => number;
 }
 
 export interface PollMailFolderResult {
@@ -190,6 +194,8 @@ export interface PollMailFolderResult {
   fetched: number;
   /** 实际取了几批 */
   batches: number;
+  /** 因超过 maxAgeDays 被跳过的历史邮件数（水位照常推进，不入库） */
+  skippedOld: number;
 }
 
 /**
@@ -205,7 +211,7 @@ export async function pollMailFolder(args: PollMailFolderArgs): Promise<PollMail
     const batch = await args.fetch(null, perRound);
     const watermark: MailWatermark = { uid: Math.max(batch.maxUid, 0) };
     if (batch.uidValidity !== undefined) watermark.uidvalidity = batch.uidValidity;
-    return { baseline: true, reset: false, watermark, added: 0, fetched: 0, batches: 1 };
+    return { baseline: true, reset: false, watermark, added: 0, fetched: 0, batches: 1, skippedOld: 0 };
   }
 
   const startUid = args.last.uid;
@@ -215,6 +221,9 @@ export async function pollMailFolder(args: PollMailFolderArgs): Promise<PollMail
   let added = 0;
   let fetched = 0;
   let batches = 0;
+  let skippedOld = 0;
+  const nowMs = args.nowMs ?? Date.now;
+  const maxAgeMs = args.maxAgeDays && args.maxAgeDays > 0 ? args.maxAgeDays * 86_400_000 : 0;
 
   for (let i = 0; i < maxBatches; i += 1) {
     const batch = await args.fetch(cursor, perRound);
@@ -238,6 +247,15 @@ export async function pollMailFolder(args: PollMailFolderArgs): Promise<PollMail
     fetched += batch.mails.length;
     for (const m of batch.mails) {
       const raw: MailRaw = { source: 'imap', account: args.account.key, folder: args.folder, uid: m.uid, ...readMessage(m.raw) };
+      // 历史补拉时间窗：停机很久后重启，只入库最近的邮件；更早的跳过但水位照常推进（避免下轮重复解析）
+      if (maxAgeMs > 0 && raw.date) {
+        const sentAt = Date.parse(raw.date);
+        if (Number.isFinite(sentAt) && sentAt < nowMs() - maxAgeMs) {
+          skippedOld += 1;
+          cursor = Math.max(cursor, m.uid);
+          continue;
+        }
+      }
       const r = await args.ingest(raw);
       if (!r.duplicate) {
         added += 1;
@@ -256,7 +274,7 @@ export async function pollMailFolder(args: PollMailFolderArgs): Promise<PollMail
 
   const watermark: MailWatermark = { uid: Math.max(cursor, reset ? 0 : startUid) };
   if (uidValidity !== undefined) watermark.uidvalidity = uidValidity;
-  return { baseline: false, reset, watermark, added, fetched, batches };
+  return { baseline: false, reset, watermark, added, fetched, batches, skippedOld };
 }
 
 /** 邮箱轮询句柄：个人版运行时增删账号后可热加载，无需重启后端 */
@@ -362,6 +380,7 @@ export function startMailPoller(svc: MessageService): MailPollerHandle | null {
               // P0-1：邮件归属该邮箱的主人（成员自己的邮箱 → 归成员）；机器级历史账号（无 ownerId）归机器主人
               ingest: (raw) => svc.ingest(Platform.MAIL, raw, account.ownerId ?? svc.getDefaultOwner()),
               onMail: (raw) => console.log(`[mail] ${account.label}/${folder} 收到新邮件 UID=${raw.uid}：${raw.subject || '(无主题)'} ← ${raw.from.address}`),
+              maxAgeDays: config.mail.maxAgeDays,
               onUidValidityChange: (from, to) => console.warn(`[mail] ${account.label}/${folder} UIDVALIDITY 变化（${from} → ${to}）：目录可能被清空/重建、UID 已重排，重置该目录水位并重新导入（避免漏信）`),
             });
 
@@ -370,6 +389,9 @@ export function startMailPoller(svc: MessageService): MailPollerHandle | null {
               || last.uidvalidity !== result.watermark.uidvalidity;
             watermarks.set(mark, result.watermark);
             if (result.baseline || changed) persist();
+            if (result.skippedOld > 0) {
+              console.log(`[mail] ${account.label}/${folder} 跳过 ${result.skippedOld} 封超过 ${config.mail.maxAgeDays} 天的历史邮件（只推进水位不入库）`);
+            }
 
             if (result.baseline) {
               const validity = result.watermark.uidvalidity === undefined ? '' : `，UIDVALIDITY=${result.watermark.uidvalidity}`;

@@ -176,3 +176,38 @@ describe('echoRegistry · 本人 ID 学习', () => {
     assert.equal(isSelfId('dingtalk', ''), false);
   });
 });
+describe('echoRegistry · 邮箱自发回推', () => {
+  it('同邮箱会话里回推正文包含原发送文本 → 认作回声（Re: 引用不要求完全相等）', () => {
+    const now = 2_000_000;
+    rememberSent({
+      platform: 'mail',
+      conversationId: 'me@qq.com',
+      text: normalizeEchoText('邮箱自发测试 2026/12/15 21:13:31'),
+      at: now,
+    });
+    const inbound = 'Re: 邮箱自发测试 2026/12/15 21:13:31\n\n邮箱自发测试 2026/12/15 21:13:31';
+    assert.ok(
+      matchEcho({ platform: 'mail', conversationId: 'me@qq.com', text: inbound, now: now + 15_000 }),
+      '邮箱自己发给自己后 IMAP 拉回的同会话回推应被认作回声',
+    );
+    // 会话不同（别人发来的邮件恰好包含同样文字）不能误吞
+    assert.equal(
+      matchEcho({ platform: 'mail', conversationId: 'other@qq.com', text: inbound, now: now + 15_000 }),
+      undefined,
+    );
+    // 超过时间窗不算
+    assert.equal(
+      matchEcho({ platform: 'mail', conversationId: 'me@qq.com', text: inbound, now: now + ECHO_WINDOW_MS + 1 }),
+      undefined,
+    );
+  });
+
+  it('其它平台仍要求严格相等：包含关系不能当回声（避免误吞对方消息）', () => {
+    const now = 3_000_000;
+    rememberSent({ platform: 'dingtalk', conversationId: 'conv-a', text: normalizeEchoText('收到'), at: now });
+    assert.equal(
+      matchEcho({ platform: 'dingtalk', conversationId: 'conv-a', text: '收到，我下午处理一下', now: now + 1000 }),
+      undefined,
+    );
+  });
+});

@@ -528,7 +528,12 @@ export function listFeishuTokenAccounts(baseTokenFile: string): string[] {
   return entries
     .filter((name) => {
       try {
-        return statSync(join(dir, name, 'token.json')).isFile();
+        const tokenPath = join(dir, name, 'token.json');
+        if (!statSync(tokenPath).isFile()) return false;
+        // 已过期的账号令牌不再起轮询：否则每 5s 打一次平台接口并报「授权已过期」（空转刷日志）
+        const token = JSON.parse(readFileSync(tokenPath, 'utf8')) as { refreshExpiresAt?: number; accessExpiresAt?: number };
+        const exp = Number(token.refreshExpiresAt ?? token.accessExpiresAt ?? 0);
+        return !Number.isFinite(exp) || exp <= 0 || exp > Date.now();
       } catch {
         return false;
       }

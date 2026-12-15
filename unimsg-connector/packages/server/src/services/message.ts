@@ -9,6 +9,8 @@
  *  - getTrace / getLoopLog：全链路回放
  */
 import { randomUUID } from 'node:crypto';
+import { dlqEntryId } from '../db/repository';
+import { describeSendFailure } from './failureReason';
 import { normalizeEchoText, rememberSent, learnedSelfIds, matchEcho } from './echoRegistry';
 import {
   Platform, MsgStatus, UnifiedMessage, PlatformConnector,
@@ -856,22 +858,38 @@ export class MessageService {
     }
 
     // 邮箱的发件账号由 mailMeta.account / externalId 前缀决定：
-    // 用户显式选择优先（必须已配置），未指定时沿用首个已配置账号（向后兼容）
+    // 用户显式选择优先（必须已配置且属于当前发送账号），未指定时用其可用的第一个账号。
+    // 多账号（P0-1 邮箱账号级）：成员只能用自己名下的邮箱发信，不能冒用主人/.env 的邮箱。
     let mailKey: string | undefined;
     if (req.platform === Platform.MAIL) {
-      if (req.mailAccount) {
-        const account = config.mail.accounts.find((a) => a.key === req.mailAccount);
+      const callerOwner = opts.ownerId;
+      const accessible = config.mail.accounts.filter((a) => {
+        if (!callerOwner) return true; // 部署令牌/未登录（有账号时 apiAuth 已关闭此通道）
+        if (a.ownerId) return a.ownerId === callerOwner;
+        // 机器级（.env / 历史无主）账号：仅机器主人可用
+        return !this.defaultOwnerId || callerOwner === this.defaultOwnerId;
+      });
+      const isOwnerCaller = !callerOwner || !this.defaultOwnerId || callerOwner === this.defaultOwnerId;
+      if (accessible.length === 0) {
+        if (isOwnerCaller && modeOf(Platform.MAIL) === 'mock') {
+          // 单机 Mock 演示且没有配置任何邮箱账号：保持旧行为（允许「新建发送」演示模拟发送）
+          mailKey = undefined;
+        } else {
+          throw new Error('你还没有可用的邮箱账号：请先到「连接账号」页添加并验证自己的邮箱后再发送');
+        }
+      } else if (req.mailAccount) {
+        const account = accessible.find((a) => a.key === req.mailAccount);
         if (!account) {
-          const available = config.mail.accounts.map((a) => a.key);
+          const existsSomewhere = config.mail.accounts.some((a) => a.key === req.mailAccount);
           throw new Error(
-            available.length > 0
-              ? `邮箱发件账号未配置：${req.mailAccount}（可用：${available.join(' / ')}）`
-              : `邮箱发件账号未配置：${req.mailAccount}（当前没有可用的 MAIL_<KEY>_ADDRESS / AUTH_CODE）`,
+            existsSomewhere
+              ? `邮箱账号「${req.mailAccount}」不属于当前登录账号，不能用它发送`
+              : `邮箱发件账号未配置：${req.mailAccount}（可用：${accessible.map((a) => a.key).join(' / ')}）`,
           );
         }
         mailKey = account.key;
       } else {
-        mailKey = config.mail.accounts[0]?.key;
+        mailKey = accessible[0]?.key;
       }
     }
     const uid = randomUUID();
@@ -1073,10 +1091,11 @@ export class MessageService {
       this.pendingReplies.delete(id);
       const reason = e instanceof Error ? e.message : String(e);
       // 失败原因上浮到消息本身（P1-2）：前端详情页与 toast 直接可读，不用去回放深处翻。
-      // 只截断写入消息；完整原因仍进闭环日志与死信队列。
-      const failureReason = reason.length > MessageService.FAILURE_REASON_MAX
-        ? `${reason.slice(0, MessageService.FAILURE_REASON_MAX)}…`
-        : reason;
+      // 平台原始英文报错先压成中文摘要（保留错误码）；完整原文仍进闭环日志与死信队列。
+      const friendlyReason = describeSendFailure(cur.platform, reason);
+      const failureReason = friendlyReason.length > MessageService.FAILURE_REASON_MAX
+        ? `${friendlyReason.slice(0, MessageService.FAILURE_REASON_MAX)}…`
+        : friendlyReason;
       const m = this.repo.update(id, {
         status: MsgStatus.FAILED,
         failureReason,
@@ -1100,7 +1119,7 @@ export class MessageService {
           : {}),
       })!;
       writeTrace(this.repo, m, 'failed', reason);
-      this.repo.pushDlq({ platform: cur.platform, payload: outgoing, reason, at: new Date().toISOString(), ...(cur.ownerId ? { ownerId: cur.ownerId } : {}) });
+      this.repo.pushDlq({ id: cur.traceId, platform: cur.platform, payload: outgoing, reason, at: new Date().toISOString(), ...(cur.ownerId ? { ownerId: cur.ownerId } : {}) });
       this.broadcast({ type: 'message.failed', data: m });
       counters.failed += 1;
     }
@@ -1486,5 +1505,45 @@ export class MessageService {
 
   listDlq() {
     return this.repo.listDlq();
+  }
+
+  /** 按 ID 查一条死信（带归属）；viewer 给了就只能看自己的 */
+  findDlq(id: string, viewer?: Viewer) {
+    const entry = this.repo.listDlq().find((d) => dlqEntryId(d) === id);
+    if (!entry) return undefined;
+    if (viewer?.userId && entry.ownerId && entry.ownerId !== viewer.userId) return undefined;
+    return entry;
+  }
+
+  /**
+   * 重试一条死信（P1-3）：把失败时保存的 outgoing 消息还原成一次 compose（同一套限流/状态机/trace），
+   * 入队成功后从死信队列移除。带附件的失败消息无法还原二进制内容 → 明确报错让用户重新发送附件。
+   */
+  async retryDlq(id: string, viewer?: Viewer): Promise<ComposeAck> {
+    const entry = this.findDlq(id, viewer);
+    if (!entry) throw new Error('dlq not found');
+    const p = (entry.payload ?? {}) as Partial<UnifiedMessage>;
+    if (!p.platform) throw new Error('死信内容损坏，无法重试');
+    const text = typeof p.reply === 'string' && p.reply ? p.reply : typeof p.body === 'string' ? p.body : '';
+    if (!text && Array.isArray(p.attachments) && p.attachments.length > 0) {
+      throw new Error('这条失败消息带附件（附件内容不落盘，无法自动重试）：请打开原会话重新发送附件');
+    }
+    if (!text.trim()) throw new Error('这条失败消息没有可重试的文本内容');
+    const req: ComposeRequest = {
+      platform: p.platform,
+      ...(p.targetUserId
+        ? { targetUserId: p.targetUserId }
+        : p.conversation?.id
+          ? { conversationId: p.conversation.id }
+          : {}),
+      ...(p.conversation?.type ? { conversationType: p.conversation.type } : {}),
+      ...(p.conversation?.title ? { conversationTitle: p.conversation.title } : {}),
+      ...(p.mailMeta?.account ? { mailAccount: p.mailMeta.account } : {}),
+      ...(p.sendIdentity ? { identity: p.sendIdentity } : {}),
+      text,
+    };
+    const ack = await this.compose(req, { ownerId: entry.ownerId ?? viewer?.userId });
+    if (entry.id || dlqEntryId(entry)) this.repo.removeDlq(dlqEntryId(entry));
+    return ack;
   }
 }

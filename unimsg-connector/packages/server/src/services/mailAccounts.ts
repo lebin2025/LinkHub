@@ -422,6 +422,11 @@ export class MailAccountsStore {
     rt.canSend = computed.canSend;
     rt.canReceive = computed.canReceive;
     rt.reason = computed.reason;
+    // 启动时 runtime 是按 .env 环境变量算的（当时还没有本地导入账号）；
+    // 合并本地账号后必须把旧的「未配置任何邮箱账号 / 缺 MAIL_ACCOUNTS」警告与缺项清掉，
+    // 否则启动日志会同时打印「未配置邮箱账号」与「邮箱=real 收✓发✓」自相矛盾。
+    rt.missing = [];
+    rt.warnings = rt.warnings.filter((w) => !/未配置任何邮箱账号|MAIL_ACCOUNTS/.test(w));
     if (computed.mode === 'real') {
       this.log('[mail] 运行画像已重算：真实邮箱可用（' + computed.reason + '）');
     }

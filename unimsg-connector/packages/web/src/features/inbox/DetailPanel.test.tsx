@@ -542,3 +542,32 @@ describe('DetailPanel 右键菜单', () => {
     await waitFor(() => expect(setPriority).toHaveBeenCalledWith('t-ctx-1', 'urgent'));
   });
 });
+
+describe('入站气泡发送者显示（发送者姓名修复）', () => {
+  it('真实姓名即使与 sender.id 相同也原样显示，不再把「zhangsan」截成「angsan」', () => {
+    renderPanel({
+      ...FAILED,
+      traceId: 't-sender-name-1',
+      externalId: 'om_sender_name_1',
+      status: MsgStatus.RECEIVED,
+      failureReason: undefined,
+      reply: undefined,
+      sender: { id: 'zhangsan', name: 'zhangsan' },
+    });
+    expect(document.querySelector('.bubble__sender')?.textContent).toBe('zhangsan');
+    expect(document.querySelector('.bubble__sender')?.textContent).not.toContain('飞书用户');
+  });
+
+  it('open_id 形态仍按「飞书用户 · 末 6 位」兜底展示', () => {
+    renderPanel({
+      ...FAILED,
+      traceId: 't-sender-id-1',
+      externalId: 'om_sender_id_1',
+      status: MsgStatus.RECEIVED,
+      failureReason: undefined,
+      reply: undefined,
+      sender: { id: 'ou_1234567890abcdef', name: 'ou_1234567890abcdef' },
+    });
+    expect(document.querySelector('.bubble__sender')?.textContent).toBe('飞书用户 · abcdef');
+  });
+});

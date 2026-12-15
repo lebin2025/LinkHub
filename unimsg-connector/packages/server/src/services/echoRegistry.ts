@@ -119,7 +119,15 @@ export function matchEcho(input: EchoMatchInput): SentRecord | undefined {
     if ((rec.account ?? '') !== account) continue;
     if (now - rec.at > ECHO_WINDOW_MS || now < rec.at - ECHO_WINDOW_MS) continue;
     if (rec.conversationId && input.conversationId && rec.conversationId !== input.conversationId) continue;
-    const textHit = Boolean(text) && rec.text === text;
+    /**
+     * 邮箱自发回推：SMTP 发给自己/抄送自己后，IMAP 拉回来的正文是「Re: 主题 + 引用原文」，
+     * 与发送文本不可能完全相等。邮箱回推只会在「同会话（发件人=自己邮箱）+ 时间窗内」出现，
+     * 所以额外认「回推正文包含原发送文本」为回声；其它平台仍要求严格相等，避免误吞。
+     */
+    const mailContains = input.platform === 'mail'
+      && Boolean(text) && Boolean(rec.text) && text.includes(rec.text)
+      && Boolean(input.conversationId) && rec.conversationId === input.conversationId;
+    const textHit = Boolean(text) && (rec.text === text || mailContains);
     const fileHit = files.length > 0
       && (rec.fileNames ?? []).some((n) => files.includes(normalizeFileName(n)));
     /**

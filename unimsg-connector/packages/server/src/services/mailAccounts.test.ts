@@ -270,3 +270,44 @@ test('mail runtime 重算（P0-3）：有 env 或已验证本地账号 → real�
   mockStore.init();
   assert.equal(rt.mode, 'mock', '显式 MAIL_MODE=mock 时不允许自动 real');
 });
+
+test('P1 启动日志一致性：合并本地导入邮箱后清掉「未配置任何邮箱账号 / 缺 MAIL_ACCOUNTS」旧警告', () => {
+  const dir = tempDir();
+  const file = join(dir, 'mail-accounts.json');
+  // 预置一个已验证的本地账号文件（模拟重启后从 DATA_DIR/mail-accounts.json 恢复）
+  saveMailAccountsFile(file, [{ ...envAccount(), key: 'localbox', ownerId: 'owner-1', verifiedAt: new Date().toISOString() }]);
+  // 模拟启动时先按 .env 环境变量算出的旧画像（此时还没合并本地账号）
+  config.mail.accounts.splice(0, config.mail.accounts.length);
+  config.runtime[Platform.MAIL].warnings = ['未配置任何邮箱账号', '其它真实警告'];
+  config.runtime[Platform.MAIL].missing = ['MAIL_ACCOUNTS（或 MAIL_<KEY>_ADDRESS / MAIL_<KEY>_AUTH_CODE）'];
+  config.runtime[Platform.MAIL].mode = 'mock';
+  // 单测环境默认把所有平台锁成 mock policy；这里模拟真实部署（policy=auto）验证账号合并后的重算
+  const prevPolicy = config.runtime[Platform.MAIL].policy;
+  config.runtime[Platform.MAIL].policy = 'auto';
+
+  const store = new MailAccountsStore({ file, log: () => {}, warn: () => {} });
+  store.init();
+  const rt = config.runtime[Platform.MAIL];
+  config.runtime[Platform.MAIL].policy = prevPolicy;
+  assert.equal(rt.mode, 'real', '本地有效账号应让邮箱画像变为 real');
+  assert.equal(rt.missing.length, 0, '缺项警告应被清掉');
+  assert.equal(rt.warnings.some((w) => w.includes('未配置任何邮箱账号') || w.includes('MAIL_ACCOUNTS')), false);
+  assert.ok(rt.warnings.includes('其它真实警告'), '其它真实警告保留');
+});
+
+test('存量邮箱迁移：无 ownerId 的本地账号 claimOwnerless 归机器主人，已有归属不被覆盖', () => {
+  const dir = tempDir();
+  const file = join(dir, 'mail-accounts.json');
+  saveMailAccountsFile(file, [
+    { ...envAccount(), key: 'legacybox' },
+    { ...envAccount(), key: 'ownedbox', ownerId: 'member-1' },
+  ]);
+  const store = new MailAccountsStore({ file, log: () => {}, warn: () => {} });
+  store.init();
+  assert.equal(store.ownerOf('legacybox'), undefined, '迁移前无归属');
+  const changed = store.claimOwnerless('owner-1');
+  assert.equal(changed, 1);
+  assert.equal(store.ownerOf('legacybox'), 'owner-1');
+  assert.equal(store.ownerOf('ownedbox'), 'member-1', '已有归属保持不变');
+  assert.equal(store.claimOwnerless('owner-1'), 0, '幂等：第二次不再改动');
+});

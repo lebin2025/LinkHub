@@ -15,6 +15,8 @@ import { UnifiedMessage, TraceEntry, Platform, MsgStatus } from '@unimsg/shared'
 import { externalKey } from '../core/idempotency';
 
 export interface DlqEntry {
+  /** 死信条目 ID（新数据 = 失败消息的 traceId；旧数据缺省时用 payload.traceId 兜底） */
+  id?: string;
   platform: Platform;
   payload: unknown;
   reason: string;
@@ -44,6 +46,8 @@ export interface MessageRepository {
   getLoopLog(traceId: string): TraceEntry[];
   pushDlq(e: DlqEntry): void;
   listDlq(): DlqEntry[];
+  /** 按 ID 移除一条死信（重试入队后调用）；返回被移除的条目，找不到返回 undefined */
+  removeDlq(id: string): DlqEntry | undefined;
 }
 
 interface Snapshot {
@@ -213,4 +217,19 @@ export class InMemoryRepository implements MessageRepository {
   listDlq(): DlqEntry[] {
     return [...this.dlq];
   }
+
+  removeDlq(id: string): DlqEntry | undefined {
+    const idx = this.dlq.findIndex((d) => dlqEntryId(d) === id);
+    if (idx < 0) return undefined;
+    const [removed] = this.dlq.splice(idx, 1);
+    this.persist();
+    return removed;
+  }
+}
+
+/** 死信条目 ID：优先显式 id，其次 payload.traceId（兼容历史数据） */
+export function dlqEntryId(entry: DlqEntry): string {
+  if (entry.id) return entry.id;
+  const traceId = (entry.payload as { traceId?: unknown } | undefined)?.traceId;
+  return typeof traceId === 'string' ? traceId : '';
 }
