@@ -12,6 +12,7 @@ import type { AuthedRequest } from '../middlewares/auth';
 import { machineOwnerId } from '../middlewares/auth';
 import { dlqEntryId, type DlqEntry } from '../db/repository';
 import type { MessageService } from '../services/message';
+import { describeSendFailure } from '../services/failureReason';
 
 function previewOf(entry: DlqEntry): string {
   const p = (entry.payload ?? {}) as { reply?: unknown; body?: unknown; conversation?: { title?: unknown; id?: unknown } };
@@ -43,7 +44,8 @@ export function dlqRouter(svc: MessageService): Router {
         items: visible.map((d) => ({
           id: dlqEntryId(d),
           platform: d.platform,
-          reason: d.reason,
+          // 历史死信里存的是平台原始英文报错：列表按平台映射成人话摘要（原始原因仍在 trace 里）
+          reason: describeSendFailure(d.platform, d.reason),
           at: d.at,
           preview: previewOf(d),
         })),

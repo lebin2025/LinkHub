@@ -11,6 +11,7 @@
 import { randomUUID } from 'node:crypto';
 import { dlqEntryId } from '../db/repository';
 import { describeSendFailure } from './failureReason';
+import { feishuUserAuthFor } from '../connectors/feishuUserAuth';
 import { normalizeEchoText, rememberSent, learnedSelfIds, matchEcho } from './echoRegistry';
 import {
   Platform, MsgStatus, UnifiedMessage, PlatformConnector,
@@ -821,6 +822,18 @@ export class MessageService {
     const connector = this.connectors[req.platform];
     if (!connector) throw new Error(`unsupported platform: ${req.platform}`);
 
+    // 多账号：非机器主人也能用**自己已授权的飞书本人身份**主动发送；
+    // 未授权/已过期时给出可操作中文提示（不要等到异步发送阶段才失败进死信）。
+    const callerIsNonOwner = Boolean(
+      opts.ownerId && this.defaultOwnerId && opts.ownerId !== this.defaultOwnerId,
+    );
+    if (req.platform === Platform.FEISHU && callerIsNonOwner && modeOf(Platform.FEISHU) === 'real') {
+      const st = feishuUserAuthFor(opts.ownerId).status();
+      if (!st.configured || st.state === 'none' || st.state === 'expired' || st.state === 'invalid') {
+        throw new Error('你的飞书本人账号尚未授权或授权已过期：请先到「连接账号」页完成飞书本人授权后再发送');
+      }
+    }
+
     // 显式指定身份时先校验（不可用 → 中文 400，绝不悄悄换身份）
     if (req.identity) {
       await ensureIdentityProbed(req.platform);
@@ -1056,6 +1069,8 @@ export class MessageService {
           ? '模拟发送（本地演示，未调用真实平台接口）'
           : `真实接口${identityNote}${result.platformReply ? ` · ${result.platformReply}` : ''}`,
       );
+      // 发送成功：清掉该消息对应的死信条目（详情页/看板重试成功后队列不再残留）
+      this.repo.removeDlq(id);
       this.broadcast({ type: 'message.updated', data: m });
 
       // RPA 没有平台回执：只有桥明确 verified=true 才算核对过。
@@ -1119,7 +1134,8 @@ export class MessageService {
           : {}),
       })!;
       writeTrace(this.repo, m, 'failed', reason);
-      this.repo.pushDlq({ id: cur.traceId, platform: cur.platform, payload: outgoing, reason, at: new Date().toISOString(), ...(cur.ownerId ? { ownerId: cur.ownerId } : {}) });
+      // 死信队列里也存人话原因（原始英文报错保留在 trace 与日志里）；同 traceId 覆盖写，不重复入队
+      this.repo.pushDlq({ id: cur.traceId, platform: cur.platform, payload: outgoing, reason: friendlyReason, at: new Date().toISOString(), ...(cur.ownerId ? { ownerId: cur.ownerId } : {}) });
       this.broadcast({ type: 'message.failed', data: m });
       counters.failed += 1;
     }
@@ -1503,6 +1519,16 @@ export class MessageService {
     return this.repo.getLoopLog(traceId);
   }
 
+  /** 标记为演示样例（示例消息注入用；界面据此显示「演示样例」标签，不冒充真实来信） */
+  markDemo(id: string): UnifiedMessage | undefined {
+    const m = this.repo.get(id);
+    if (!m) return undefined;
+    if (m.demo) return m;
+    const u = this.repo.update(id, { demo: true });
+    if (u) this.broadcast({ type: 'message.updated', data: u });
+    return u;
+  }
+
   listDlq() {
     return this.repo.listDlq();
   }
@@ -1525,10 +1551,28 @@ export class MessageService {
     const p = (entry.payload ?? {}) as Partial<UnifiedMessage>;
     if (!p.platform) throw new Error('死信内容损坏，无法重试');
     const text = typeof p.reply === 'string' && p.reply ? p.reply : typeof p.body === 'string' ? p.body : '';
-    if (!text && Array.isArray(p.attachments) && p.attachments.length > 0) {
+    // 带附件的失败消息无法自动还原二进制内容：文本+附件一起发的也不能静默丢附件重发文本
+    const outAttachments = p.direction === 'out' && Array.isArray(p.attachments) ? p.attachments : [];
+    const replyAttachments = Array.isArray((p as { replyAttachments?: unknown[] }).replyAttachments)
+      ? (p as { replyAttachments?: unknown[] }).replyAttachments!
+      : [];
+    if (outAttachments.length > 0 || replyAttachments.length > 0) {
       throw new Error('这条失败消息带附件（附件内容不落盘，无法自动重试）：请打开原会话重新发送附件');
     }
     if (!text.trim()) throw new Error('这条失败消息没有可重试的文本内容');
+
+    // 原消息还在 → 原地重试（复用同一条消息与同一 traceId）：不会在收件箱/看板里
+    // 多出一条「一失败一成功」的重复消息，failed 计数随本次成功一起恢复。
+    const original = this.repo.get(id);
+    if (original && original.platform === p.platform) {
+      const identity = p.sendIdentity ?? original.sendIdentity;
+      const retryViewer: Viewer | undefined = entry.ownerId ? { userId: entry.ownerId } : viewer;
+      const ack = await this.reply(id, text, [], identity, retryViewer);
+      this.repo.removeDlq(dlqEntryId(entry));
+      return ack;
+    }
+
+    // 历史死信 / 原消息已被清理 → 退回 compose 重建一条发送（兼容旧数据）
     const req: ComposeRequest = {
       platform: p.platform,
       ...(p.targetUserId
@@ -1543,7 +1587,7 @@ export class MessageService {
       text,
     };
     const ack = await this.compose(req, { ownerId: entry.ownerId ?? viewer?.userId });
-    if (entry.id || dlqEntryId(entry)) this.repo.removeDlq(dlqEntryId(entry));
+    this.repo.removeDlq(dlqEntryId(entry));
     return ack;
   }
 }

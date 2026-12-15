@@ -25,3 +25,21 @@ test('describeSendFailure：邮箱认证/连不上 与 未知中文原因', () =
   assert.equal(describeSendFailure('feishu', '缺少目标会话'), '缺少目标会话', '未知的中文原因原样保留');
   assert.match(describeSendFailure('feishu', ''), /未返回原因/);
 });
+
+
+test('describeSendFailure：未知飞书错误码（如 230027 缺权限）与任意原始 URL/JSON 报错都压成中文摘要', () => {
+  const raw027 = 'https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=chat_id HTTP 400: {"code":230027,"msg":"Lack of necessary permissions","error":{"log_id":"x"}}';
+  const out027 = describeSendFailure('feishu', raw027);
+  assert.match(out027, /230027/);
+  assert.match(out027, /缺少.*权限|拒绝发送/);
+  assert.doesNotMatch(out027, /https?:|log_id|Lack of necessary/);
+
+  const weird = 'HTTP 500: {"code":123456,"msg":"unknown platform failure","request_id":"r1"}';
+  const outWeird = describeSendFailure('feishu', weird);
+  assert.match(outWeird, /123456/);
+  assert.doesNotMatch(outWeird, /HTTP 500|unknown platform failure|request_id/);
+
+  const dt = describeSendFailure('dingtalk', 'HTTP 400: {"code":40001,"msg":"invalid chat"}');
+  assert.match(dt, /钉钉拒绝发送/);
+  assert.doesNotMatch(dt, /HTTP 400|invalid chat/);
+});

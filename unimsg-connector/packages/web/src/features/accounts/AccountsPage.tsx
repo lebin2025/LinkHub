@@ -23,6 +23,7 @@ import { useAppState } from '../../hooks/useAppState';
 import { Platform } from '../../types';
 import type { AccountInfo, DingtalkPersonalStatus, DoctorReport, MailAccountInfo } from '../../services/api';
 import { services, store } from '../../store';
+import { useSession } from '../../services/session';
 import { formatDateTime, platformMeta, toneStyle } from '../../utils/format';
 import { checkEnvRestart } from '../../utils/envRestart';
 import { DrawerSection } from '../../components/DrawerSection';
@@ -691,9 +692,25 @@ export function AccountsPage() {
   ];
 
   const actionsEnabled = !state.demoMode;
+  const session = useSession();
+  const [machineOwnerId, setMachineOwnerId] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    let alive = true;
+    const api = services.api as { authStatus?: () => Promise<{ machineOwner?: { id: string } | null }> };
+    if (typeof api.authStatus !== 'function') {
+      setMachineOwnerId(null);
+      return undefined;
+    }
+    api.authStatus()
+      .then((status) => { if (alive) setMachineOwnerId(status.machineOwner?.id ?? null); })
+      .catch(() => { if (alive) setMachineOwnerId(null); });
+    return () => { alive = false; };
+  }, []);
+  // 一键自检会真实探测主人名下的邮箱与平台凭据：普通成员看不到按钮（后端也会 403）
+  const isMemberViewer = Boolean(machineOwnerId && session?.user.id && session.user.id !== machineOwnerId);
 
-  /** 后端是否支持一键自检：仅真实后端提供（Mock 没有可自检的真实通道） */
-  const canSelfCheck = typeof services.api.runDoctor === 'function' && actionsEnabled;
+  /** 后端是否支持一键自检：仅真实后端提供（Mock 没有可自检的真实通道），且只有机器主人可见 */
+  const canSelfCheck = typeof services.api.runDoctor === 'function' && actionsEnabled && !isMemberViewer;
 
   async function runSelfCheck(): Promise<void> {
     if (!services.api.runDoctor || doctorRunning) return;
@@ -717,23 +734,25 @@ export function AccountsPage() {
           </h1>
         </div>
         <div className="accounts-head-actions">
-          <Tooltip
-            title={
-              canSelfCheck
-                ? '检查各平台是否真的连得上（会真实连接；邮箱账号多时较慢）'
-                : '演示模式下没有真实通道可检查；连接真实平台后可用'
-            }
-          >
-            <Button
-              icon={<SafetyCertificateOutlined />}
-              loading={doctorRunning}
-              disabled={!canSelfCheck}
-              onClick={() => void runSelfCheck()}
-              data-testid="run-doctor"
+          {!isMemberViewer && (
+            <Tooltip
+              title={
+                canSelfCheck
+                  ? '检查各平台是否真的连得上（会真实连接；邮箱账号多时较慢）'
+                  : '演示模式下没有真实通道可检查；连接真实平台后可用'
+              }
             >
-              一键自检
-            </Button>
-          </Tooltip>
+              <Button
+                icon={<SafetyCertificateOutlined />}
+                loading={doctorRunning}
+                disabled={!canSelfCheck}
+                onClick={() => void runSelfCheck()}
+                data-testid="run-doctor"
+              >
+                一键自检
+              </Button>
+            </Tooltip>
+          )}
           <Button icon={<SettingOutlined />} onClick={() => setAppConfigOpen(true)}>
             平台应用配置
           </Button>

@@ -14,7 +14,7 @@
 import { Platform } from '@unimsg/shared';
 import { config } from '../config';
 import { classifyDwsFailure, createSpawnRunner } from '../connectors/dingtalkPersonal';
-import { feishuUserAuth } from '../connectors/feishuUserAuth';
+import { feishuUserAuthFor } from '../connectors/feishuUserAuth';
 import { feishuUserGet, fetchUserChats } from '../connectors/feishuUserReceive';
 
 export interface DirectoryEntry {
@@ -42,9 +42,9 @@ function unavailable(platform: Platform, reason: string): DirectoryResult {
   return { platform, available: false, reason, items: [] };
 }
 
-async function listFeishu(): Promise<DirectoryResult> {
+async function listFeishu(accountId?: string): Promise<DirectoryResult> {
   try {
-    const token = await feishuUserAuth().accessToken();
+    const token = await feishuUserAuthFor(accountId).accessToken();
     const res = await fetchUserChats(token, { pageSize: 100, maxChats: 200 });
     const items: DirectoryEntry[] = res.chats
       .filter((c) => Boolean(c.chatId))
@@ -121,13 +121,15 @@ async function listDingtalk(): Promise<DirectoryResult> {
 }
 
 /** 列出某平台可用于「发送给」的目标（带缓存，避免每次开弹窗都打平台接口） */
-export async function listDirectory(platform: Platform): Promise<DirectoryResult> {
-  const hit = cache.get(platform);
+export async function listDirectory(platform: Platform, accountId?: string): Promise<DirectoryResult> {
+  // 缓存按平台 + 账号槽位隔离：每个账号看自己的飞书会话名录，不能共用主人的缓存
+  const cacheKey = `${platform}:${accountId ?? ''}`;
+  const hit = cache.get(cacheKey);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.result;
 
   let result: DirectoryResult;
   if (platform === Platform.FEISHU) {
-    result = await listFeishu();
+    result = await listFeishu(accountId);
   } else if (platform === Platform.DINGTALK) {
     // 钉钉会话名录：`dws chat +chat-list` 能拿到真实群名/对方昵称，
     // 个人事件本身不带名字，所以左栏会话名和「发送给」选择器都依赖这里。
@@ -138,7 +140,7 @@ export async function listDirectory(platform: Platform): Promise<DirectoryResult
     result = unavailable(Platform.MAIL, '邮箱按地址发送，不使用会话名录。');
   }
 
-  cache.set(platform, { at: Date.now(), result });
+  cache.set(cacheKey, { at: Date.now(), result });
   return result;
 }
 
@@ -231,10 +233,10 @@ export function parseDwsContactSearch(stdout: string): PersonEntry[] {
   return out;
 }
 
-async function searchFeishuPeople(keyword: string): Promise<PeopleResult> {
+async function searchFeishuPeople(keyword: string, accountId?: string): Promise<PeopleResult> {
   let token: string;
   try {
-    token = await feishuUserAuth().accessToken();
+    token = await feishuUserAuthFor(accountId).accessToken();
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     const hint = msg.includes('授权') ? '' : '请先在「平台账号」页完成飞书本人账号授权。';
@@ -339,7 +341,7 @@ async function searchDingtalkPeople(keyword: string): Promise<PeopleResult> {
  * 按关键词在平台通讯录里找人（层次 3 的入口）。
  * 关键词为空时返回明确的「请输入关键词」，不去列全公司的人。
  */
-export async function searchPeople(platform: Platform, keyword: string): Promise<PeopleResult> {
+export async function searchPeople(platform: Platform, keyword: string, accountId?: string): Promise<PeopleResult> {
   const kw = keyword.trim();
   if (!kw) {
     return {
@@ -349,7 +351,7 @@ export async function searchPeople(platform: Platform, keyword: string): Promise
       source: '请输入姓名关键词后搜索',
     };
   }
-  if (platform === Platform.FEISHU) return searchFeishuPeople(kw);
+  if (platform === Platform.FEISHU) return searchFeishuPeople(kw, accountId);
   if (platform === Platform.DINGTALK) return searchDingtalkPeople(kw);
   if (platform === Platform.WECHAT) {
     return {

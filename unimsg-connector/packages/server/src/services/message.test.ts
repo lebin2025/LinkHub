@@ -615,3 +615,16 @@ test('F5 回归：轮询快路径 hasMessage 未传 ownerId 时按机器主人�
   const redelivered = repo.getLoopLog(first.message.traceId).filter((e) => e.event === 'redelivered');
   assert.equal(redelivered.length, 1, '同一条消息的重复投递日志应去重为 1 条');
 });
+
+
+test('markDemo：示例注入的消息带 demo=true（界面标注演示样例，不冒充真实来信）', async () => {
+  const { repo, svc } = makeSvc();
+  const { message } = await svc.ingest(Platform.FEISHU, feishuSample);
+  assert.notEqual(message.demo, true, '真实入库默认不带演示标记');
+  const marked = svc.markDemo(message.traceId)!;
+  assert.equal(marked.demo, true);
+  assert.equal(repo.get(message.traceId)?.demo, true, '标记应落库并可回放');
+  // 幂等：重复标记不报错、仍为 true
+  assert.equal(svc.markDemo(message.traceId)?.demo, true);
+  assert.equal(svc.markDemo('not-exist-id'), undefined);
+});

@@ -927,8 +927,13 @@ test('NEW-P2-2 默认模式推完 5 条后进程必须保持存活（无 pending
   child.stderr.on('data', (d) => { stderr += String(d); });
   const closed = new Promise<number | null>((resolve) => child.on('close', (code) => resolve(code)));
   try {
-    // 5 条 × 40ms ≈ 200ms + 首条 300ms 延迟；等 1.2s 后应「已推完但还活着」
-    await new Promise((r) => setTimeout(r, 1_200));
+    // 5 条 × 40ms ≈ 200ms + 首条 300ms 延迟；并行跑测试时机器负载高，改为轮询等齐 5 条（最多 5s），
+    // 再短暂等待确认推完默认上限后进程仍存活（不再用固定 1.2s 睡等，避免偶发少 1 条）。
+    const deadline = Date.now() + 5_000;
+    while (lines.length < 5 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    await new Promise((r) => setTimeout(r, 200));
     assert.equal(lines.length, 5, `默认应只推 5 条，实际 ${lines.length}`);
     assert.equal(child.exitCode, null, '推完默认上限后进程必须保持存活（exitCode=null）');
     assert.match(stderr, /默认上限/);

@@ -210,7 +210,12 @@ export class InMemoryRepository implements MessageRepository {
   }
 
   pushDlq(e: DlqEntry): void {
-    this.dlq.push(e);
+    // 同一条消息（同一 traceId）只保留一条死信：同一条消息在详情页重复重试再次失败时，
+    // 不追加重复死信条目（否则死信列表里同一条会出现多行）。
+    const id = dlqEntryId(e);
+    const idx = id ? this.dlq.findIndex((d) => dlqEntryId(d) === id) : -1;
+    if (idx >= 0) this.dlq[idx] = e;
+    else this.dlq.push(e);
     this.persist();
   }
 

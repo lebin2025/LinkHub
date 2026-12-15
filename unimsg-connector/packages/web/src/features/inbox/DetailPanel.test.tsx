@@ -534,9 +534,9 @@ describe('DetailPanel 右键菜单', () => {
     );
 
     fireEvent.contextMenu(document.querySelector('.bubble-row--in')!);
-    const submenuTitle = await screen.findByText('优先级');
+    const submenuTitle = await screen.findByText('优先级', undefined, { timeout: 8000 });
     fireEvent.mouseEnter(submenuTitle);
-    const urgentItem = await screen.findByText('紧急');
+    const urgentItem = await screen.findByText('紧急', undefined, { timeout: 8000 });
     fireEvent.click(urgentItem);
 
     await waitFor(() => expect(setPriority).toHaveBeenCalledWith('t-ctx-1', 'urgent'));
@@ -569,5 +569,33 @@ describe('入站气泡发送者显示（发送者姓名修复）', () => {
       sender: { id: 'ou_1234567890abcdef', name: 'ou_1234567890abcdef' },
     });
     expect(document.querySelector('.bubble__sender')?.textContent).toBe('飞书用户 · abcdef');
+  });
+});
+
+
+describe('演示样例标识', () => {
+  it('demo=true 的消息在详情头部显示「演示样例」标签', () => {
+    renderPanel({
+      ...FAILED,
+      traceId: 't-demo-1',
+      externalId: 'om_demo_1',
+      status: MsgStatus.RECEIVED,
+      failureReason: undefined,
+      reply: undefined,
+      demo: true,
+    });
+    expect(screen.getByText('演示样例')).toBeInTheDocument();
+  });
+
+  it('普通消息不显示「演示样例」标签', () => {
+    renderPanel({
+      ...FAILED,
+      traceId: 't-demo-2',
+      externalId: 'om_demo_2',
+      status: MsgStatus.RECEIVED,
+      failureReason: undefined,
+      reply: undefined,
+    });
+    expect(screen.queryByText('演示样例')).toBeNull();
   });
 });

@@ -1048,6 +1048,7 @@ export function DetailPanel({
             <div className="chat-head__tags">
               <StatusBadge status={message.status} small />
               <PrioritySelect message={priorityTarget} />
+              {message.demo && <span className="chip chip--demo" title="由「注入示例消息」生成的演示样例，不是真实收到的平台消息">演示样例</span>}
               {message.needsReview && <span className="chip chip--warn">需人工确认</span>}
               {message.done && <span className="chip chip--done">已完成</span>}
               {message.receivedAs && <IdentityTag role={message.receivedAs} action="receive" />}

@@ -9,7 +9,18 @@ export function describeSendFailure(platform: string, raw: string): string {
   const text = (raw ?? '').trim();
   if (!text) return '发送失败（平台未返回原因）';
 
+  /** 从平台原始报错里提取错误码，仅用于中文摘要（原始 return 仍在 trace / DLQ 原文里保留） */
+  const codeMatch = /"code"\s*:\s*(\d+)/.exec(text) ?? /\bcode[:\s=]+(\d+)/i.exec(text);
+  const errCode = codeMatch?.[1];
+  const looksLikeRawPlatformError = /^https?:\/\//.test(text)
+    || /HTTP\s+\d{3}/i.test(text)
+    || /^\s*\{[\s\S]*"code"/.test(text)
+    || /\b(log_id|request_id|trace_id)\b/i.test(text);
+
   if (platform === 'feishu') {
+    if (/230027/.test(text)) {
+      return '飞书拒绝发送：当前身份缺少向该会话发消息的权限（错误码 230027）。请确认应用/账号权限，或从通讯录重新选择会话后再试。';
+    }
     if (/230001|invalid receive_id/i.test(text)) {
       return '飞书拒绝发送：目标会话不存在，或当前身份无权向该会话发消息（错误码 230001）。请确认会话 ID 正确，或从通讯录重新选择会话。';
     }
@@ -22,10 +33,16 @@ export function describeSendFailure(platform: string, raw: string): string {
     if (/rate limit|frequency limit|99991400|\b429\b/i.test(text)) {
       return '飞书触发限流，请稍等几秒后重试（原始详情见回放日志）。';
     }
+    if (looksLikeRawPlatformError) {
+      return `飞书拒绝发送${errCode ? `（错误码 ${errCode}）` : ''}：请查看回放日志中的完整平台返回，确认权限、会话 ID 与凭据后重试。`;
+    }
   }
 
   if (platform === 'dingtalk') {
     if (/未登录|load access token|not logged in/i.test(text)) return text.slice(0, 300);
+    if (looksLikeRawPlatformError) {
+      return `钉钉拒绝发送${errCode ? `（错误码 ${errCode}）` : ''}：请查看回放日志中的完整平台返回，确认本人登录态与目标会话后重试。`;
+    }
     if (/MCP token exchange failed/i.test(text)) {
       return '钉钉本人身份授权失效（MCP token exchange failed）。请重新执行 `dws auth login`，或到「平台账号」页重新连接本人账号。';
     }
@@ -39,6 +56,11 @@ export function describeSendFailure(platform: string, raw: string): string {
     if (/ECONNREFUSED|ETIMEDOUT|ENOTFOUND|连不上|timeout/i.test(text)) {
       return '连不上邮箱服务器（网络超时或被拒绝）。请检查网络与 IMAP/SMTP 配置后重试。';
     }
+  }
+
+  // 其它平台/未知来源的原始平台报错同样不直接透出 URL/JSON
+  if (looksLikeRawPlatformError) {
+    return `发送失败${errCode ? `（错误码 ${errCode}）` : ''}：平台返回了原始错误，完整详情已记录到回放日志。`;
   }
 
   // 已经是中文可读原因（如「缺少目标会话」「你还没有添加自己的邮箱账号」）原样保留

@@ -132,7 +132,7 @@ export function createApp(svc: MessageService, options: CreateAppOptions = {}) {
   // 守卫必须挂在**具体路由**上（见 appConfigRouter 的 guard 参数）：挂在这一层会让
   // 任意未匹配的写请求先撞上 403，把「接口不存在」伪装成「你没权限」。
   app.use('/api', apiAuth, appConfigRouter({ guard: ownerOnly(svc) })); // Bearer 鉴权 + 主人守卫：本地应用配置（GUI 填凭据/切模式）
-  app.use('/api', apiAuth, contactsRouter()); // Bearer 鉴权：发送目标名录（会话名，只读）
+  app.use('/api', apiAuth, contactsRouter({ machineOwnerId: () => machineOwnerId(svc) })); // Bearer 鉴权：发送目标名录（成员走自己的飞书授权槽位）
   // 微信 RPA 操作的是「本机微信窗口」，和平台凭据一样属于机器级能力：
   // 读状态可以给所有登录用户看，但拉取/启停桥只允许机器主人。
   // 注意：机器主人守卫必须挂在「具体路由」上（见各路由工厂的 guard 参数），
@@ -152,10 +152,8 @@ export function createApp(svc: MessageService, options: CreateAppOptions = {}) {
   if (options.autoRules) {
     app.use('/api', apiAuth, autoRulesRouter(options.autoRules, ownerOnly(svc)));
   }
-  // 统计看板：传了数据源才挂。
-  // 口径说明：这是**机器全局**聚合（含所有登录用户消息的计数与平均处理时长），
-  // 不含任何正文/traceId 内容。与 messages 列表按 viewer 过滤不同，这里刻意全局——
-  // 看板回答「这台机器的闭环跑得怎么样」。若未来要多租户隔离，改 statsSource 按 viewer 过滤即可。
+  // 统计看板：传了数据源才挂。已按登录账号隔离（成员只统计自己可见的消息/日志/死信；
+  // 部署令牌/无登录模式保持全量口径），不再暴露整机数据。
   if (options.statsSource) app.use('/api', apiAuth, statsRouter(options.statsSource));
 
   // 未匹配的 /api 路径统一回 JSON 404（而不是 Express 默认的 HTML 报错页）：

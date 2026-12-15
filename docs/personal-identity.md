@@ -42,7 +42,7 @@
 
 | 平台 | 本人身份**发送** | 本人身份**接收** | LinkHub 实现方式 | 当前状态 |
 |---|---|---|---|---|
-| 飞书 | ✅ 官方支持（`user_access_token` + `im/v1/messages`）；以本人身份发出后，飞书侧 `sender.sender_type=user` | ⚠️ 官方无「个人消息推送事件」，用用户 token **轮询**本人所在会话的增量消息；单聊 + 群聊均以 `receivedAs=user` 入库（列会话需带 `types=p2p,group`） | 用户 OAuth 授权 → 轮询器 + 水位持久化 | 接收是轮询（5–30s）；单聊枚举依赖未公开参数 `types`，有降级兜底，见 §3.1 |
+| 飞书 | ✅ 官方支持（`user_access_token` + `im/v1/messages`）；以本人身份发出后，飞书侧 `sender.sender_type=user` | ⚠️ 官方无「个人消息推送事件」，用用户 token **轮询**本人所在会话的增量消息；单聊 + 群聊均以 `receivedAs=user` 入库（列会话需带 `types=p2p,group`） | 用户 OAuth 授权 → 轮询器 + 水位持久化 | 接收是轮询（约 5–8s）；单聊枚举依赖未公开参数 `types`，有降级兜底，见 §3.1 |
 | 钉钉 | ✅ 官方开源 CLI [`dws`](https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli) 的 `dws chat message send`（以当前登录用户身份发） | ✅ 同上，`dws event +listen-im` 个人事件订阅（Stream 长连接，NDJSON） | 子进程调用本机 `dws`，LinkHub 管理登录态 / 事件流 / 重启 | 代码 / 单测 / fake-dws 桩就绪；真实登录需企业开启 CLI 访问（见 §3.2） |
 | 微信 / 邮箱 | — | — | 不适用本人身份（平台无对应能力），保持现有机器人 / IMAP 通道 | 不变 |
 
@@ -56,7 +56,7 @@
 
 ### 3.1 飞书：轮询、用户可见范围、租户策略
 
-- **接收是轮询，不是实时**：飞书官方没有面向"个人消息"的推送事件，本项目用用户身份 token 轮询本人所在会话，**默认 20 秒一轮**（`FEISHU_USER_RECEIVE_SECONDS`，最小 5），新消息通常 **5–30 秒**内出现，取决于轮询间隔与平台接口耗时。不要承诺"秒级实时"。
+- **接收是轮询，不是实时**：飞书官方没有面向"个人消息"的推送事件，本项目用用户身份 token 轮询本人所在会话，**默认 5 秒一轮**（`FEISHU_USER_RECEIVE_SECONDS`，最小 5），新消息通常 **5–8 秒**内出现，取决于轮询间隔与平台接口耗时。不要承诺"秒级实时"。
 - **只能读本人可见的会话**：列会话 / 读消息都用授权用户的身份，**读不到你本人不所在的群、也读不到别人视角的消息**。这是"本人身份"的语义边界，不是缺陷。
 - **首轮默认不灌历史**：`FEISHU_USER_BACKFILL_HOURS=0` 时首轮只记录每个会话的水位基线，只入库之后的新消息；需要回看最近 N 小时可设 `24` 等。
 - **需要用户身份权限**：除发送所需的用户身份权限外，接收还需要「以用户身份获取单聊消息 / 群聊消息」与「查看群信息」（`im:chat:read`，列会话的硬前提；缺它列会话直接报 `99991679`）等权限（见 §4.1），由应用管理员开通并发布版本。
@@ -154,7 +154,7 @@ FEISHU_IDENTITY=auto
 
 # 本人身份接收：auto（默认，身份=本人时自动开启）| true（强制开）| false（只发不收）
 FEISHU_USER_RECEIVE=auto
-# 轮询间隔秒（最小 5、最大 86400，默认 20）
+# 轮询间隔秒（最小 5、最大 86400，默认 5）
 FEISHU_USER_RECEIVE_SECONDS=20
 # 每轮最多检查的会话数（1–100，默认 20；会话很多时按需调大）
 FEISHU_USER_CHAT_LIMIT=20
@@ -218,7 +218,7 @@ curl -H "Authorization: Bearer dev-token" "http://127.0.0.1:3001/api/messages?pl
 | 列会话 / 接收报 `99991679` | 用户身份缺 `im:chat:read`（查看群信息），列 `/im/v1/chats` 被拒（required one of [im:chat:readonly, im:chat, im:chat.group_info:readonly, im:chat:read]） | 先在后台「权限管理 → 用户身份权限」开通 `im:chat:read`，再回 LinkHub「重新授权」（旧 token 不带新 scope；只重新授权、不开权限仍会报同样错误） |
 | 点「连接本人账号」后飞书页报错、回到 LinkHub 没反应 | 回跳会提示「飞书授权未完成」/「浏览器拦截了飞书授权窗口」并给常见原因与「重新发起授权」 | 按提示检查：应用未发布/不在可用范围、重定向 URL 不一致、用户身份权限未开通；改完**重启后端**再重新授权 |
 | 接收不到消息、日志提示权限错误（如 `99991672` / `230027`） | 缺用户身份读消息权限 / 未重新授权 | 按提示补齐 §4.1 的读消息权限，**重新授权**（正式应用需发布版本使权限生效；测试应用改动免审），权限变化后旧 token 不带新权限。后端 hint 原文：`飞书用户身份缺少「读消息」权限（错误码 99991672）：请在飞书开放平台「权限管理 → 用户身份权限」开通 im:message、im:message.send_as_user、im:resource、im:message.p2p_msg:get_as_user、im:message.group_msg:get_as_user、im:chat:read，发布应用版本后到 LinkHub「平台账号」页点「重新授权」。` |
-| 能收但很慢（5–30s） | 轮询机制的固有延迟 | 正常现象；需要更快就减小 `FEISHU_USER_RECEIVE_SECONDS`（最小 5），但会增大接口调用量 |
+| 能收但很慢（约 5–8s） | 轮询机制的固有延迟 | 正常现象；需要更快就减小 `FEISHU_USER_RECEIVE_SECONDS`（最小 5），但会增大接口调用量 |
 | 收件箱只有部分会话的消息 | 只读本人可见会话；本人不在的群读不到 | 平台边界，无法绕过 |
 | 首轮启动后历史消息没出现 | `FEISHU_USER_BACKFILL_HOURS=0` 默认只立基线 | 需要历史就设 `24` 等值后重启（注意会把该时段消息入库） |
 | `21001` | 租户策略 / 企业认证（租户级策略，其他租户仍可能遇到） | 见 §3.1，改配置无解，只能企业认证或换合规租户 |
@@ -405,7 +405,7 @@ curl -H "Authorization: Bearer dev-token" http://127.0.0.1:3001/api/dingtalk/per
 | `user.canLink` / `linkMethod` | 现在能否发起连接；飞书=`oauth`，钉钉=`cli` |
 | `user.loginCommand` | 钉钉：需要在终端执行的命令（无浏览器 / 容器部署时展示） |
 | `botAvailable` / `botHint` | 机器人通道是否可用与说明 |
-| `receiveHint` / `sendHint` | 本次收发走什么通道的人话说明，例如「本人身份：飞书用户轮询（20s）」「机器人长连接」 |
+| `receiveHint` / `sendHint` | 本次收发走什么通道的人话说明，例如「本人身份：飞书用户轮询（默认 5s）」「机器人长连接」 |
 
 ### 6.2 界面里看身份
 

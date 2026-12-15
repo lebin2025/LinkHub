@@ -170,6 +170,8 @@ export function messagesRouter(svc: MessageService) {
       // F3：匿名首启（0 账号，部署令牌）也允许演示注入：消息无主，首个注册账号会自动认领；
       // 登录用户注入则归属发起者本人。
       const result = await svc.onPlatformEvent(platform as Platform, body, { ownerId: user?.id });
+      // 示例消息打「演示样例」标记：真实模式下会挂到真实会话上，界面必须如实标注
+      if (result.message) svc.markDemo(result.message.traceId);
       res.status(201).json({
         ok: true,
         data: {
@@ -322,11 +324,15 @@ export function messagesRouter(svc: MessageService) {
     const caller = (req as AuthedRequest).user;
     const ownerId = machineOwnerId(svc);
     if (caller && ownerId && caller.id !== ownerId) {
-      // 多账号（P0-1）：成员只能用**自己名下的邮箱**主动发信（归属校验在 service.compose 里做）；
-      // 飞书/钉钉/微信仍是机器级连接，只有机器主人能主动发起。
+      // 多账号：成员可以用**自己名下的邮箱**或**自己已授权的飞书本人身份**主动发信
+      // （归属与授权校验在 service.compose 里做，绝不借用机器主人的令牌）；
+      // 钉钉/微信仍是机器级连接，只有机器主人能主动发起。
       const platform = String((req.body as { platform?: unknown })?.platform ?? '');
-      if (platform !== Platform.MAIL) {
-        res.status(403).json({ ok: false, error: '只有机器主人可以主动发起发送；成员请先添加自己的邮箱账号，用邮箱发送' });
+      if (platform !== Platform.MAIL && platform !== Platform.FEISHU) {
+        res.status(403).json({
+          ok: false,
+          error: '成员目前只能用自己名下的邮箱，或自己已授权的飞书本人身份主动发送；钉钉/微信是机器级连接，请联系主人账号操作',
+        });
         return;
       }
     }

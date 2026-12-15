@@ -11611,3 +11611,10 @@ html.vt-morph .detail {
   opacity: 0.75;
   word-break: break-word;
 }
+
+/* 演示样例标签：和真实平台来信明确区分 */
+.chip--demo {
+  background: rgba(99, 102, 241, 0.12);
+  color: #4f46e5;
+  border-color: rgba(99, 102, 241, 0.35);
+}

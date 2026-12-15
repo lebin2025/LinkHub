@@ -12,11 +12,23 @@
 import { Router, type Request, type Response } from 'express';
 import { Platform } from '@unimsg/shared';
 import { listDirectory, searchPeople } from '../services/contactDirectory';
+import type { AuthedRequest } from '../middlewares/auth';
 
 const PLATFORMS = new Set<string>(Object.values(Platform));
 
-export function contactsRouter(): Router {
+export interface ContactsRouterDeps {
+  /** 机器主人解析：非主人成员的飞书会话/通讯录用自己的授权槽位，不借用主人的 */
+  machineOwnerId?: () => string | undefined;
+}
+
+export function contactsRouter(deps: ContactsRouterDeps = {}): Router {
   const router = Router();
+  const accountIdOf = (req: Request): string | undefined => {
+    const user = (req as AuthedRequest).user;
+    if (!user) return undefined;
+    const owner = deps.machineOwnerId?.();
+    return owner && user.id !== owner ? user.id : undefined;
+  };
 
   router.get('/contacts', async (req: Request, res: Response) => {
     const raw = String(req.query.platform ?? '').trim();
@@ -25,7 +37,7 @@ export function contactsRouter(): Router {
       return;
     }
     try {
-      const result = await listDirectory(raw as Platform);
+      const result = await listDirectory(raw as Platform, accountIdOf(req));
       res.json({ ok: true, data: result });
     } catch (e) {
       res.status(500).json({ ok: false, error: e instanceof Error ? e.message : '读取名录失败' });
@@ -44,7 +56,7 @@ export function contactsRouter(): Router {
       return;
     }
     try {
-      const result = await searchPeople(raw as Platform, q);
+      const result = await searchPeople(raw as Platform, q, accountIdOf(req));
       res.json({ ok: true, data: result });
     } catch (e) {
       res.status(500).json({ ok: false, error: e instanceof Error ? e.message : '通讯录检索失败' });

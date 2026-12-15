@@ -149,16 +149,15 @@ let userB = null; // 第二账号（验证隔离与边界，不改密码）
 // 一、正常流程
 // ============================================================================
 
-test('正常流程-01：真实服务健康检查可访问，如实返回四平台运行模式且不泄露令牌', async () => {
+test('正常流程-01：匿名健康检查只返回最小状态（不再公开模式/计数/身份/本机文件），且不泄露令牌', async () => {
   const r = await http(main(), 'GET', '/api/health');
   assert.equal(r.status, 200);
   assert.equal(r.json?.ok, true);
-  assert.equal(typeof r.json.startedAt, 'string');
-  assert.equal(typeof r.json.envFile?.path, 'string');
-  for (const p of ['feishu', 'dingtalk', 'mail', 'wechat']) {
-    assert.ok(['real', 'mock'].includes(r.json.modes?.[p]), `平台 ${p} 的 mode 必须如实标注，实际=${JSON.stringify(r.json.modes?.[p])}`);
+  assert.equal(typeof r.json.ts, 'string');
+  // 本机已有账号：匿名请求不应拿到运行模式、计数、身份摘要、死信数或本机文件路径
+  for (const key of ['modes', 'identities', 'dlq', 'received', 'sent', 'failed', 'envFile', 'settingsFile', 'wechatBridge']) {
+    assert.equal(r.json?.[key], undefined, `匿名健康检查不应暴露 ${key}`);
   }
-  // 响应里绝不能带出部署访问令牌
   assert.equal(r.text.includes(ctx.main.apiToken), false, '健康检查响应不应包含 API_TOKEN');
 });
 
@@ -474,6 +473,11 @@ test('已修复-F3：零账号首启匿名点「先体验演示」应能注入�
     [200, 201].includes(r.status) && r.json?.ok === true,
     `零账号首启应允许匿名演示注入，实际 ${r.status}：${r.text.slice(0, 160)}`,
   );
+  const traceId = r.json?.data?.traceId;
+  assert.ok(traceId, '注入应返回 traceId');
+  const detail = await http(ctx.fresh.base, 'GET', `/api/messages/${traceId}`, { token: ctx.fresh.apiToken });
+  assert.equal(detail.status, 200);
+  assert.equal(detail.json?.data?.demo, true, '示例注入的消息必须带 demo=true 标记（界面显示「演示样例」）');
 });
 
 test('已修复-F1-a：成员请求邮箱账号接口不得拿到机器主人的邮箱账号', async () => {
@@ -554,4 +558,17 @@ test('P0-1 成员邮箱边界：未添加自己邮箱时用邮箱发送返回 40
   });
   assert.equal(r.status, 400, `成员无自有邮箱时应 400，实际 ${r.status}：${r.text.slice(0, 160)}`);
   assert.match(r.json?.error ?? '', /还没有可用的邮箱账号/, '应提示先添加自己的邮箱账号');
+});
+
+test('P1 健康接口收敛：登录成员只拿到公开模式，不泄露整机计数/身份/本机文件与死信', async () => {
+  assert.ok(userB, '需要第二账号');
+  const r = await http(main(), 'GET', '/api/health', { token: userB.token });
+  assert.equal(r.status, 200);
+  assert.equal(r.json?.ok, true);
+  for (const p of ['feishu', 'dingtalk', 'mail', 'wechat']) {
+    assert.ok(['real', 'mock'].includes(r.json.modes?.[p]), `成员看到的平台 ${p} mode 应如实标注`);
+  }
+  for (const key of ['identities', 'dlq', 'received', 'sent', 'failed', 'envFile', 'settingsFile', 'wechatBridge']) {
+    assert.equal(r.json?.[key], undefined, `成员健康检查不应暴露整机 ${key}`);
+  }
 });

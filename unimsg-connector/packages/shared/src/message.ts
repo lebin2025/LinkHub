@@ -522,6 +522,12 @@ export interface UnifiedMessage {
   targetUserId?: string;
   type: MsgType;
   body: string;
+  /**
+   * 演示样例标记：由「先体验演示 / 注入示例消息」生成的合成消息。
+   * 真实模式下它会挂到真实会话上以便演示回复，但界面必须如实标注「演示样例」，
+   * 不能让评审误以为这是真实收到的平台消息。
+   */
+  demo?: boolean;
   intent?: string; // 大模型识别的意图
   /**
    * 意图来自哪条通道：真实大模型（llm）还是内置规则（rules）。

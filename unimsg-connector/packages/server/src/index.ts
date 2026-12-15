@@ -182,7 +182,9 @@ function logRuntime(): void {
  * 监听地址：不填 = Node 默认（等价监听所有网卡，Docker / 局域网演示保持原行为）；
  * 需要收紧暴露面时设 SERVER_HOST=127.0.0.1，只允许本机访问。
  */
-const listenHost = process.env.SERVER_HOST?.trim() || undefined;
+// 默认只监听本机回环：不再默认 0.0.0.0 把服务（含内存里的凭据/令牌）暴露到局域网；
+// 确实需要手机/局域网访问时显式设 SERVER_HOST=0.0.0.0（并务必配强随机 API_TOKEN）。
+const listenHost = process.env.SERVER_HOST?.trim() || '127.0.0.1';
 const displayHost = !listenHost || listenHost === '0.0.0.0' || listenHost === '::'
   ? '127.0.0.1'
   : listenHost;
@@ -199,7 +201,7 @@ wss.on('error', onListenError);
 
 server.listen(config.port, listenHost, () => {
   const store = config.dataFile ? `file-snapshot(${config.dataFile})` : 'memory';
-  console.log(`[unimsg] server listening on ${listenHost ?? '0.0.0.0'}:${config.port} (store=${store})`);
+  console.log(`[unimsg] server listening on ${listenHost}:${config.port} (store=${store})`);
   console.log(`[unimsg] 本机访问: http://${displayHost}:${config.port}`);
   if (config.webDist) {
     console.log(`[unimsg] 同源托管前端: ${config.webDist}`);
