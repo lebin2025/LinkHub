@@ -80,3 +80,43 @@ test('update：touchUpdatedAt=false 保留 updatedAt（改优先级不是消息�
   const touched = repo.update('t-meta', { body: '改了正文' })!;
   assert.notEqual(touched.updatedAt, '2020-01-01T00:00:00.000Z');
 });
+
+test('F5 历史修复：加载快照时压缩重复 redelivered 并回写', () => {
+  const dir = makeTempDir('linkhub-repo-');
+  const file = join(dir, 'state.json');
+  const now = new Date().toISOString();
+  const msg = { ...message('trace-bloated'), ownerId: 'owner-x', externalId: 'om_x' };
+  const entries = [
+    { traceId: 'trace-bloated', platform: Platform.FEISHU, status: MsgStatus.RECEIVED, event: 'received', at: now },
+    ...Array.from({ length: 2906 }, () => ({
+      traceId: 'trace-bloated', platform: Platform.FEISHU, status: MsgStatus.RECEIVED,
+      event: 'redelivered', detail: '平台重复推送，幂等忽略', at: now,
+    })),
+    { traceId: 'trace-bloated', platform: Platform.FEISHU, status: MsgStatus.RECEIVED, event: 'intent', at: now },
+  ];
+  const snapshot = {
+    version: 1,
+    savedAt: now,
+    messages: [msg],
+    externals: [['feishu:owner-x:om_x', 'trace-bloated']],
+    traces: [['trace-bloated', entries]],
+    dlq: [],
+  };
+  writeFileSync(file, JSON.stringify(snapshot), 'utf8');
+
+  try {
+    const repo = new InMemoryRepository(file);
+    const log = repo.getLoopLog('trace-bloated');
+    assert.equal(log.filter((e) => e.event === 'redelivered').length, 1, '重复 redelivered 应压缩为 1 条');
+    assert.equal(log.length, 3, 'received / 1 条 redelivered / intent 均应保留');
+    assert.ok(repo.get('trace-bloated'), '消息本体不受影响');
+
+    // 压缩结果已回写快照：不再包含 2906 条重复
+    const rewritten = JSON.parse(readFileSync(file, 'utf8'));
+    const rewrittenLog = rewritten.traces[0][1];
+    assert.equal(rewrittenLog.filter((e: { event: string }) => e.event === 'redelivered').length, 1);
+    assert.ok(readFileSync(file, 'utf8').length < JSON.stringify(snapshot).length, '落盘文件应小于压缩前');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

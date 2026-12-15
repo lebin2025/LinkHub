@@ -19,6 +19,8 @@ export interface DlqEntry {
   payload: unknown;
   reason: string;
   at: string;
+  /** 这条失败消息归属哪个 LinkHub 账号（看板/死信按账号隔离用；旧数据可缺省） */
+  ownerId?: string;
 }
 
 export interface MessageRepository {
@@ -77,6 +79,28 @@ export class InMemoryRepository implements MessageRepository {
       this.byExternal = new Map(snap.externals ?? []);
       this.traces = new Map(snap.traces ?? []);
       this.dlq = snap.dlq ?? [];
+      // 历史数据修复（F5）：旧版本轮询写放大在 trace 里留下了成百上千条重复的 redelivered，
+      // 同一条消息只保留 1 条「平台重复推送，幂等忽略」即可；压缩后立即落盘避免继续膨胀。
+      let compactedRedelivered = 0;
+      for (const [traceId, entries] of this.traces) {
+        if (!Array.isArray(entries)) continue;
+        let keptRedelivered = false;
+        const cleaned = entries.filter((entry) => {
+          if (entry && entry.event === 'redelivered') {
+            if (keptRedelivered) {
+              compactedRedelivered += 1;
+              return false;
+            }
+            keptRedelivered = true;
+          }
+          return true;
+        });
+        if (cleaned.length !== entries.length) this.traces.set(traceId, cleaned);
+      }
+      if (compactedRedelivered > 0) {
+        console.log(`[repo] 已压缩历史重复推送日志：移除 ${compactedRedelivered} 条重复 redelivered`);
+        this.persist();
+      }
       console.log(`[repo] 已恢复闭环数据：${this.byId.size} 条消息 · ${snap.savedAt}`);
     } catch (e) {
       // 快照损坏不能拖垮启动：宁可从空状态起来，也不要现场演示打不开
@@ -167,6 +191,11 @@ export class InMemoryRepository implements MessageRepository {
 
   appendTrace(e: TraceEntry): void {
     const arr = this.traces.get(e.traceId) ?? [];
+    // 同一条消息已经记过一次「平台重复推送」就不再追加：重复投递可能每几秒来一轮，
+    // 每次都写会让 trace 无上限膨胀并触发全量快照落盘（F5）。
+    if (e.event === 'redelivered' && arr.some((x) => x && x.event === 'redelivered' && x.detail === e.detail)) {
+      return;
+    }
     arr.push(e);
     this.traces.set(e.traceId, arr);
     this.persist();

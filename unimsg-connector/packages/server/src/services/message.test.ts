@@ -588,3 +588,30 @@ test('snooze：设置 / 取消稍后处理，写 trace 并广播 message.updated
 
   await assert.rejects(() => svc.snooze('not-exist', '2026-11-23T09:00:00.000Z'), /not found/);
 });
+
+test('F5 回归：轮询快路径 hasMessage 未传 ownerId 时按机器主人查（与入库归属一致），重复入库不再追加 redelivered', async () => {
+  const { repo, svc } = makeSvc();
+  svc.setDefaultOwner('owner-x');
+
+  // 入库归属默认主人（等价于真实轮询：ingest 不显式传 ownerId）
+  const first = await svc.ingest(Platform.FEISHU, feishuSample);
+  assert.equal(first.duplicate, false);
+  assert.equal(repo.get(first.message.traceId)?.ownerId, 'owner-x');
+
+  // 默认通道的幂等快路径：不传 ownerId 也应命中（旧实现查空 ownerId 键 → 永远 false → 每轮重复入库）
+  assert.equal(
+    svc.hasMessage(Platform.FEISHU, first.message.externalId),
+    true,
+    'hasMessage 必须和 ingestUnified 用同一条归属兜底，否则轮询每 5s 重复判重写 trace',
+  );
+  // 显式传主人 id 同样命中
+  assert.equal(svc.hasMessage(Platform.FEISHU, first.message.externalId, 'owner-x'), true);
+  // 别人的槽位（第二个账号）查不到这条消息
+  assert.equal(svc.hasMessage(Platform.FEISHU, first.message.externalId, 'other-user'), false);
+
+  // 平台重复推送多次：redelivered 日志只保留 1 条（不再无上限膨胀 + 全量落盘）
+  await svc.ingest(Platform.FEISHU, feishuSample);
+  await svc.ingest(Platform.FEISHU, feishuSample);
+  const redelivered = repo.getLoopLog(first.message.traceId).filter((e) => e.event === 'redelivered');
+  assert.equal(redelivered.length, 1, '同一条消息的重复投递日志应去重为 1 条');
+});

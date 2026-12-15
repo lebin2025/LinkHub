@@ -263,3 +263,81 @@ test('POST /api/mail/accounts body.verify=true：测试通过才保存并标记 
     assert.ok(ok.json.data.account.verifiedAt);
   });
 });
+
+test('P0-1 邮箱账号级归属：成员看不到/改不了/删不了主人邮箱，但可添加并只管理自己的邮箱', async () => {
+  const store = makeStore();
+  store.init();
+  store.addOrUpdate({ key: 'ownerbox', address: 'owner@qq.com', authCode: 'owner-auth' }, { ownerId: 'owner-1' });
+
+  const app = express();
+  app.use(express.json());
+  // 模拟 apiAuth：按 Bearer 值注入当前登录用户
+  app.use((req, _res, next) => {
+    const authz = String(req.headers.authorization ?? '');
+    const id = authz.startsWith('Bearer user:') ? authz.slice('Bearer user:'.length) : undefined;
+    if (id) (req as unknown as { user?: { id: string; username: string } }).user = { id, username: id };
+    next();
+  });
+  app.use('/api', mailAccountsRouter({
+    store,
+    machineOwnerId: () => 'owner-1',
+    testAccount: (async () => ({ errors: [], result: { ok: true } })) as unknown as MailAccountsRouterDeps['testAccount'],
+  }));
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const asMember = { Authorization: 'Bearer user:member-1', 'Content-Type': 'application/json' };
+  const asOwner = { Authorization: 'Bearer user:owner-1', 'Content-Type': 'application/json' };
+
+  try {
+    // 1) 成员 GET 看不到主人的邮箱
+    const memberList = await (await fetch(`${base}/api/mail/accounts`, { headers: asMember })).json();
+    assert.equal(memberList.ok, true);
+    assert.deepEqual(memberList.data.accounts, [], '成员不应看到机器主人的邮箱账号');
+
+    // 2) 主人自己能看到
+    const ownerList = await (await fetch(`${base}/api/mail/accounts`, { headers: asOwner })).json();
+    assert.equal(ownerList.data.accounts.length, 1);
+    assert.equal(ownerList.data.accounts[0].key, 'ownerbox');
+
+    // 3) 成员删不存在的 key：先被权限拦截 403（不是业务层的 404）
+    const delProbe = await fetch(`${base}/api/mail/accounts/__not_exists__`, { method: 'DELETE', headers: asMember });
+    assert.equal(delProbe.status, 403);
+
+    // 4) 成员删主人的邮箱：403，且账号仍在
+    const delOwner = await fetch(`${base}/api/mail/accounts/ownerbox`, { method: 'DELETE', headers: asMember });
+    assert.equal(delOwner.status, 403);
+    assert.equal(store.accountOf('ownerbox')?.address, 'owner@qq.com');
+
+    // 5) 成员借「保存」覆盖主人的 key：403，配置不变
+    const overwrite = await fetch(`${base}/api/mail/accounts`, {
+      method: 'POST',
+      headers: { ...asMember, ...asOwner, Authorization: asMember.Authorization },
+      body: JSON.stringify({ key: 'ownerbox', address: 'evil@qq.com', authCode: 'evil-auth' }),
+    });
+    assert.equal(overwrite.status, 403);
+    assert.equal(store.accountOf('ownerbox')?.address, 'owner@qq.com');
+    assert.equal(store.ownerOf('ownerbox'), 'owner-1');
+
+    // 6) 成员添加自己的邮箱：成功，归属成员；在主人列表里看不到它（避免共享账号泄露）
+    const addOwn = await fetch(`${base}/api/mail/accounts`, {
+      method: 'POST',
+      headers: asMember,
+      body: JSON.stringify({ key: 'memberbox', address: 'member@qq.com', authCode: 'member-auth' }),
+    });
+    assert.equal(addOwn.status, 201, await addOwn.clone().text());
+    assert.equal(store.ownerOf('memberbox'), 'member-1');
+
+    const memberList2 = await (await fetch(`${base}/api/mail/accounts`, { headers: asMember })).json();
+    assert.deepEqual(memberList2.data.accounts.map((a: { key: string }) => a.key), ['memberbox']);
+    const ownerList2 = await (await fetch(`${base}/api/mail/accounts`, { headers: asOwner })).json();
+    assert.deepEqual(ownerList2.data.accounts.map((a: { key: string }) => a.key), ['ownerbox']);
+
+    // 7) 成员可以删自己的邮箱
+    const delOwn = await fetch(`${base}/api/mail/accounts/memberbox`, { method: 'DELETE', headers: asMember });
+    assert.equal(delOwn.status, 200);
+    assert.equal(store.accountOf('memberbox'), undefined);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

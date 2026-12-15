@@ -28,7 +28,7 @@ import { diagnosticsRouter } from './routes/diagnostics';
 import { doctorRouter, type DoctorRouterDeps } from './routes/doctor';
 import type { AutoRuleStore } from './services/autoReply';
 import type { StatsSource } from './services/stats';
-import { apiAuth, machineOwnerId, ownerOnly } from './middlewares/auth';
+import { apiAuth, machineOwnerId, ownerOnly, machineOwnerOnly } from './middlewares/auth';
 import { config } from './config';
 
 /**
@@ -125,7 +125,7 @@ export function createApp(svc: MessageService, options: CreateAppOptions = {}) {
   app.use('/api', apiAuth, feishuOAuthRouter({ ownerId: () => machineOwnerId(svc) })); // Bearer 鉴权：发起飞书用户授权
   app.use('/api', apiAuth, dingtalkPersonalRouter()); // Bearer 鉴权：钉钉本人身份（dws 登录/状态/注销）
   app.use('/api', apiAuth, onboardingRouter({ ownerId: () => machineOwnerId(svc) })); // Bearer 鉴权：授权中心/首次使用向导（飞书按当前账号取状态）
-  app.use('/api', apiAuth, mailAccountsRouter()); // Bearer 鉴权：邮箱账号运行时导入（个人版）
+  app.use('/api', apiAuth, mailAccountsRouter({ machineOwnerId: () => machineOwnerId(svc) })); // Bearer 鉴权：邮箱账号运行时导入（账号级归属，P0-1）
   // 应用配置里装的是整台机器的平台凭据（App ID/Secret、模式切换）：读可以给所有登录用户
   // （账号页要展示状态），写必须只有机器主人——否则同事登录后能改掉整个部署的飞书应用。
   // 守卫必须挂在**具体路由**上（见 appConfigRouter 的 guard 参数）：挂在这一层会让
@@ -141,9 +141,9 @@ export function createApp(svc: MessageService, options: CreateAppOptions = {}) {
   app.use('/api', apiAuth, wechatBridgeRouter(undefined, ownerOnly(svc)));  // 通用接入：任何外部采集器按统一格式推消息进来，与平台 webhook 共用幂等/trace/富化链路
   app.use('/api', apiAuth, ingestRouter(svc));
   // 只读诊断摘要：进程内状态，不发任何出站请求
-  app.use('/api', apiAuth, diagnosticsRouter());
+  app.use('/api', apiAuth, diagnosticsRouter(machineOwnerOnly(svc))); // 只读诊断含全机账号/计数：仅主人（守卫挂在具体路由上）
   // 一键自检（账号页数据源）：必须挂在下面的 404 兜底之前
-  app.use('/api', apiAuth, doctorRouter(options.doctor));
+  app.use('/api', apiAuth, doctorRouter({ ...options.doctor, guard: machineOwnerOnly(svc) })); // 自检会真实探测邮箱/平台：仅主人（守卫挂在具体路由上）
   // 自动回复规则管理：传了存储才挂（单测 / 纯人工模式可不挂）。
   // 规则命中后会用机器主人的真实账号外发——与 compose/forward 同一条边界，
   // 因此写操作挂 ownerOnly（GET 放行、部署令牌放行，成员写 403）。

@@ -119,6 +119,32 @@ export function ownerOnly(svc: MessageService): RequestHandler {
   };
 }
 
+/**
+ * 严格主人守卫（读也拦）：给「会真实连邮箱/平台凭据」的自检与诊断接口用。
+ *
+ * ownerOnly 对 GET 放行是为了让成员能看账号状态；但 /api/doctor 会真连 IMAP/SMTP、
+ * /api/doctor/summary 会汇总全机邮箱与计数，普通成员不能触发或查看。
+ * 部署令牌 / 未建账号（req.user 为空）保持放行：有账号时 apiAuth 已关闭部署令牌通道。
+ */
+export function machineOwnerOnly(svc: MessageService): RequestHandler {
+  return (req, res, next) => {
+    const user = (req as AuthedRequest).user;
+    if (!user) {
+      next();
+      return;
+    }
+    const ownerId = machineOwnerId(svc);
+    if (!ownerId || ownerId === user.id) {
+      next();
+      return;
+    }
+    res.status(403).json({
+      ok: false,
+      error: '这项自检/诊断管的是整台机器上的连接与凭据，只有「主人账号」能执行。请换主人账号再试。',
+    });
+  };
+}
+
 export const apiAuth: RequestHandler = (req, res, next) => {
   // 永远鉴权：空串已在上方回退为 dev-token，不存在「未配置就放行」的分支
   const token = resolveApiToken(config.apiToken);

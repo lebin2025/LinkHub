@@ -252,21 +252,61 @@ export class MailAccountsStore {
   }
 
   /**
+   * 本地账号的归属账号（undefined = 机器级/.env 或历史未迁移）。
+   * 路由用它判断「这个成员能不能看/改/删这个邮箱」。
+   */
+  ownerOf(key: string): string | undefined {
+    const normalized = key.trim().toLowerCase();
+    return this.fileAccounts.find((a) => a.key === normalized)?.ownerId;
+  }
+
+  /**
+   * 存量本地邮箱账号迁移：历史上没有 ownerId 的本地导入账号统一归机器主人（P0-1）。
+   * 只补空，不覆盖已有归属；返回迁移条数。幂等。
+   */
+  claimOwnerless(ownerId: string): number {
+    let changed = 0;
+    this.fileAccounts = this.fileAccounts.map((a) => {
+      if (a.ownerId) return a;
+      changed += 1;
+      return { ...a, ownerId };
+    });
+    if (changed > 0) {
+      this.persist();
+      this.applyMerged();
+      this.log(`[mail] 已把 ${changed} 个存量本地邮箱账号归属到机器主人`);
+    }
+    return changed;
+  }
+
+  /**
    * 新增/更新本地账号（同 key 覆盖；与 .env 同 key 时本地覆盖并 warn）。
    * 校验失败抛 MailAccountsError('validation')。
+   *
+   * `opts.ownerId`：这个邮箱归哪个 LinkHub 账号所有（P0-1 邮箱账号级）。
+   *  - 新建：没有就记 Undefined（机器级，仅机器主人可用）；
+   *  - 更新：不允许把别人的邮箱改成自己的（路由层先校验归属；这里再兜一层保留原归属）。
    */
-  addOrUpdate(input: MailAccountInput): { account: MailAccount; warnings: string[]; snapshot: MailAccountsSnapshot } {
+  addOrUpdate(
+    input: MailAccountInput,
+    opts: { ownerId?: string } = {},
+  ): { account: MailAccount; warnings: string[]; snapshot: MailAccountsSnapshot } {
     const built = createMailAccountFromInput(input);
     if (!built.account) {
       throw new MailAccountsError(built.errors.join('；') || '邮箱账号校验失败', 'validation');
     }
-    const account = built.account;
+    const index = this.fileAccounts.findIndex((a) => a.key === built.account!.key);
+    const existingOwner = index >= 0 ? this.fileAccounts[index]!.ownerId : undefined;
+    // 显式传入的归属优先（HTTP 路由按登录态传）；更新已有账号时保留原归属。
+    // 注意：不采用 input.ownerId（请求体可伪造）；归属只认调用方显式传入或已有归属。
+    const ownerId = opts.ownerId ?? existingOwner;
+    const account: MailAccount = { ...built.account, ...(ownerId ? { ownerId } : {}) };
+    if (!ownerId) delete (account as { ownerId?: string }).ownerId;
     const warnings: string[] = [];
     const envConflict = this.envAccounts.some((a) => a.key === account.key);
     if (envConflict) {
       warnings.push(`账号 key「${account.key}」也存在于 .env：本地导入的配置已覆盖 .env（如需统一请直接改 .env 并删除本地账号）`);
     }
-    const index = this.fileAccounts.findIndex((a) => a.key === account.key);
     if (index >= 0) {
       // 重新保存视为「配置可能变了」：验证状态作废，需要重新测试连接（诚实：不拿旧验证冒充新配置）
       this.fileAccounts[index] = account;

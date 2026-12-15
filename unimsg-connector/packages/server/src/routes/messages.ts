@@ -8,6 +8,7 @@ import { AttachmentDownloadError, type DownloadedAttachment } from '../services/
 import { config } from '../config';
 import type { AuthedRequest } from '../middlewares/auth';
 import { machineOwnerId } from '../middlewares/auth';
+import { listDirectory } from '../services/contactDirectory';
 import {
   InvalidOutboundRequest,
   normalizeAttachments,
@@ -61,9 +62,10 @@ export function messagesRouter(svc: MessageService) {
      */
     const caller = (req as AuthedRequest).user;
     const owner = machineOwnerId(svc);
-    // 非主人：飞书看自己的槽位，钉钉/微信/邮箱一律标为机器级不可用
+    // 非主人：飞书看自己的槽位，钉钉/微信标机器级不可用；
+    // 邮箱（P0-1）按归属过滤：成员只看得到自己导入的邮箱，看不到主人的
     const accountId = caller && caller.id !== owner ? caller.id : undefined;
-    res.json({ ok: true, data: listAccounts({ accountId }) });
+    res.json({ ok: true, data: listAccounts({ accountId, viewerId: caller?.id, machineOwnerId: owner }) });
   });
 
   // 全链路回放：消息 + 闭环日志
@@ -113,21 +115,61 @@ export function messagesRouter(svc: MessageService) {
    */
   r.post('/messages/demo', async (req: Request, res: Response) => {
     const user = (req as AuthedRequest).user;
-    if (!user) {
-      res.status(400).json({
-        ok: false,
-        error: '需要先登录一个账号，示例消息才能放进你的收件箱',
-      });
-      return;
-    }
     const platform = String((req.body as { platform?: unknown })?.platform ?? '');
     if (!(DEMO_INJECT_PLATFORMS as string[]).includes(platform)) {
       res.status(400).json({ ok: false, error: '请选择要注入的示例平台（飞书 / 钉钉 / 微信）' });
       return;
     }
-    const { body } = buildDemoSample(platform as DemoInjectPlatform, Date.now());
+    const demoPlatform = platform as DemoInjectPlatform;
+    const { body } = buildDemoSample(demoPlatform, Date.now());
+
+    /**
+     * F4：真实运行态下「注入示例 → 回复」必须真的发得出去。
+     * 合成样例没有 chat_id，真实模式回复必然缺目标失败；
+     * 所以在真实模式下，把样例挂到当前主人真实可见的一个会话上（优先群聊），
+     * 这样回复会走真实平台接口发给那个会话。
+     *
+     * 边界：
+     *  - 匿名首启（无账号）不查真实会话，退回纯合成样例（F3：首屏演示入口必须可用）；
+     *  - 普通成员不借用主人的会话名录；查不到名录/授权失效时同样退回合成样例（不阻断注入）。
+     */
+    const isRealPlatform = config.runtime[demoPlatform as Platform]?.mode === 'real';
+    const machineOwner = machineOwnerId(svc);
+    const canBindRealTarget = Boolean(user) && (!machineOwner || user!.id === machineOwner);
+    if (
+      isRealPlatform
+      && canBindRealTarget
+      && (demoPlatform === Platform.FEISHU || demoPlatform === Platform.DINGTALK)
+    ) {
+      try {
+        const dir = await listDirectory(demoPlatform as Platform);
+        const items = (dir as { available?: boolean; items?: Array<{ id: string; name: string; type: string }> })?.items;
+        const target = dir.available && Array.isArray(items)
+          ? (items.find((x) => x?.id && x.type === 'group') ?? items.find((x) => x?.id))
+          : undefined;
+        if (target?.id) {
+          if (demoPlatform === Platform.FEISHU) {
+            const event = (body as { event?: Record<string, unknown> }).event;
+            if (event && typeof event === 'object') {
+              event.chat_id = target.id;
+              event.chat_type = target.type === 'p2p' ? 'p2p' : 'group';
+            }
+          } else {
+            const raw = body as Record<string, unknown>;
+            raw.conversationId = target.id;
+            raw.conversationType = target.type === 'group' ? '2' : '1';
+            if (target.name) raw.conversationTitle = target.name;
+          }
+        }
+      } catch {
+        // 真实会话查不到（未授权/网络）不阻断示例注入：仍写入合成样例，前端如实提示回复不可用
+      }
+    }
+
     try {
-      const result = await svc.onPlatformEvent(platform as Platform, body, { ownerId: user.id });
+      // F3：匿名首启（0 账号，部署令牌）也允许演示注入：消息无主，首个注册账号会自动认领；
+      // 登录用户注入则归属发起者本人。
+      const result = await svc.onPlatformEvent(platform as Platform, body, { ownerId: user?.id });
       res.status(201).json({
         ok: true,
         data: {

@@ -115,6 +115,8 @@ const mailAccountsStore = initMailAccounts({
     }
   },
 });
+// P0-1：存量本地邮箱账号（历史没有 ownerId）迁移归机器主人；.env 账号保持机器级（ownerId 缺省）
+if (machineOwner) mailAccountsStore.claimOwnerless(machineOwner.id);
 void mailAccountsStore;
 
 const corsOrigins = parseCorsOrigins(process.env.CORS_ORIGINS);
@@ -126,9 +128,14 @@ const app = createApp(svc, {
   autoRules,
   // 统计看板的数据源：消息全量 + 每条消息的闭环日志 + 死信 + 规则命中
   statsSource: {
-    listMessages: () => svc.list(),
-    getLoopLog: (traceId) => svc.getLoopLog(traceId),
-    dlqCount: () => svc.listDlq().length,
+    // 看板按登录账号隔离（F1）：成员只统计自己可见的消息/日志/死信；未登录=全量口径
+    listMessages: (viewerId?: string) => (viewerId ? svc.list({}, { userId: viewerId }) : svc.list()),
+    getLoopLog: (traceId: string, viewerId?: string) =>
+      svc.getLoopLog(traceId, viewerId ? { userId: viewerId } : undefined),
+    dlqCount: (viewerId?: string) => {
+      const all = svc.listDlq();
+      return viewerId ? all.filter((d) => d.ownerId === viewerId).length : all.length;
+    },
     rules: () => {
       const all = autoRules.list();
       return { total: all.length, hits: all.reduce((sum, r) => sum + (r.hitCount ?? 0), 0) };

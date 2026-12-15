@@ -359,7 +359,8 @@ export function startMailPoller(svc: MessageService): MailPollerHandle | null {
               folder,
               last,
               fetch: (sinceUid, limit) => fetchNewMails(account, sinceUid, limit, folder),
-              ingest: (raw) => svc.ingest(Platform.MAIL, raw),
+              // P0-1：邮件归属该邮箱的主人（成员自己的邮箱 → 归成员）；机器级历史账号（无 ownerId）归机器主人
+              ingest: (raw) => svc.ingest(Platform.MAIL, raw, account.ownerId ?? svc.getDefaultOwner()),
               onMail: (raw) => console.log(`[mail] ${account.label}/${folder} 收到新邮件 UID=${raw.uid}：${raw.subject || '(无主题)'} ← ${raw.from.address}`),
               onUidValidityChange: (from, to) => console.warn(`[mail] ${account.label}/${folder} UIDVALIDITY 变化（${from} → ${to}）：目录可能被清空/重建、UID 已重排，重置该目录水位并重新导入（避免漏信）`),
             });

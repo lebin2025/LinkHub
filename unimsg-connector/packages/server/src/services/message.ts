@@ -681,7 +681,14 @@ export class MessageService {
    * 按幂等键查就没有这个问题——已入库的跳过，没入库的补进来。
    */
   hasMessage(platform: Platform, externalId: string, ownerId?: string): boolean {
-    return Boolean(this.repo.findByExternal(platform, externalId, ownerId));
+    /**
+     * 归属兜底必须与 ingestUnified 一致：入库存的是 `ownerId ?? defaultOwnerId`。
+     * 旧实现直接把 undefined 传下去，默认轮询通道查的是空 ownerId 键，
+     * 永远查不到机器主人名下的已入库消息 → 每轮 5s 把所有消息重走一遍入库并写
+     * redelivered 日志、全量落盘（F5 写放大根因）。这里补上与入库相同的兜底。
+     */
+    const owner = ownerId ?? this.defaultOwnerId;
+    return Boolean(this.repo.findByExternal(platform, externalId, owner));
   }
 
   assignOwner(id: string, ownerId: string): void {
@@ -1093,7 +1100,7 @@ export class MessageService {
           : {}),
       })!;
       writeTrace(this.repo, m, 'failed', reason);
-      this.repo.pushDlq({ platform: cur.platform, payload: outgoing, reason, at: new Date().toISOString() });
+      this.repo.pushDlq({ platform: cur.platform, payload: outgoing, reason, at: new Date().toISOString(), ...(cur.ownerId ? { ownerId: cur.ownerId } : {}) });
       this.broadcast({ type: 'message.failed', data: m });
       counters.failed += 1;
     }

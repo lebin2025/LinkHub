@@ -157,6 +157,12 @@ export interface MailAccount {
   smtpSecure: boolean;
   /** 监听的邮箱目录，默认只有 INBOX（反垃圾回收站可加 Junk） */
   folders: string[];
+  /**
+   * 归属的 LinkHub 账号（P0-1 邮箱账号级）。
+   *  - 缺省（.env 来源 / 历史本地账号迁移前）= 机器级：只有机器主人可见可用；
+   *  - 有值 = 该账号自己的邮箱：只有本人能看到/删除/收信，收进来的邮件也归他。
+   */
+  ownerId?: string;
 }
 
 export interface MailAccountIssue {
@@ -275,6 +281,8 @@ export interface MailAccountInput {
   smtpPort?: number | string;
   smtpSecure?: boolean | string;
   folders?: string[] | string;
+  /** 归属账号（仅服务端内部/本地文件回读使用；HTTP 请求体里的该字段会被忽略并由登录态决定） */
+  ownerId?: string;
 }
 
 export interface MailAccountBuildResult {
@@ -351,6 +359,7 @@ export function createMailAccountFromInput(input: MailAccountInput): MailAccount
   if (folders.length === 0) folders.push('INBOX');
 
   const label = String(input.label ?? '').trim() || preset.label || provider;
+  const ownerId = typeof input.ownerId === 'string' && input.ownerId.trim() ? input.ownerId.trim() : undefined;
 
   if (errors.length > 0) return { errors };
   return {
@@ -368,6 +377,7 @@ export function createMailAccountFromInput(input: MailAccountInput): MailAccount
       smtpPort,
       smtpSecure,
       folders,
+      ...(ownerId ? { ownerId } : {}),
     },
   };
 }

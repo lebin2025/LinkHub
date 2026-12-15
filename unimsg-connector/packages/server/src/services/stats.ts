@@ -23,12 +23,15 @@ import { MsgStatus, Platform, type StatsOverview, type TraceEntry, type UnifiedM
 
 /** 统计的数据源：主代理用 MessageService / Repository 适配出这个接口即可 */
 export interface StatsSource {
-  /** 全量消息（统计不看 viewer 视角，服务端看板用全量口径） */
-  listMessages(): UnifiedMessage[];
+  /**
+   * 消息列表。传入 viewerId（登录账号）时只返回该账号可见的消息（数据隔离，P0/F1）；
+   * 不传 = 全量口径（部署令牌 / 无账号模式）。
+   */
+  listMessages(viewerId?: string): UnifiedMessage[];
   /** 一条消息的闭环日志（全链路回放同一份数据） */
-  getLoopLog(traceId: string): TraceEntry[];
-  /** 死信队列条数（投递彻底失败、待人工处理的消息数） */
-  dlqCount(): number;
+  getLoopLog(traceId: string, viewerId?: string): TraceEntry[];
+  /** 死信队列条数（投递彻底失败、待人工处理的消息数；传 viewerId 时只数该账号的） */
+  dlqCount(viewerId?: string): number;
   /** 自动回复规则统计；未接入规则功能时可不提供（按 0/0 计） */
   rules?(): { total: number; hits: number };
 }

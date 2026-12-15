@@ -115,19 +115,21 @@ test('A 注入示例（飞书/钉钉/微信）→ 201 且带 traceId/duplicate�
   });
 });
 
-test('部署令牌（无 req.user）调 demo → 400 中文可操作提示，且不落任何消息', async () => {
+test('部署令牌（无 req.user）调 demo → 201：零账号首启也能匿名演示，首个注册账号自动认领', async () => {
   await withApp(async ({ base }) => {
-    const tokenA = await register(base, 'demo-dev-token');
     // 单测用纯内存账号库（config.usersFile 为空），loginRequired() 为 false，
-    // 所以部署令牌能通过 apiAuth、走到路由的「需要先登录」分支 → 400。
+    // 部署令牌能通过 apiAuth —— 零账号首启时「先体验演示」按钮就靠这条路径（F3）。
     const res = await demo(base, 'feishu', DEV_TOKEN);
-    assert.equal(res.status, 400, '没有用户身份时不能把示例消息丢进收件箱');
-    assert.equal(res.json.ok, false);
-    assert.match(res.json.error, /需要先登录/, '要告诉用户先登录，而不是静默失败');
-    assert.match(res.json.error, /收件箱/, '要说明登录后消息去了哪里');
+    assert.equal(res.status, 201, '零账号首启时匿名注入示例消息应成功');
+    assert.equal(res.json.ok, true);
+    assert.equal(typeof res.json.data.traceId, 'string');
+    assert.ok(res.json.data.traceId.length > 0);
 
+    // 注入的消息无主；第一个注册的账号按「首个账号接管」规则认领它
+    const tokenA = await register(base, 'demo-dev-token');
     const listA = await listMessages(base, tokenA);
-    assert.equal(listA.length, 0, '被拒绝的注入不能落库');
+    assert.equal(listA.length, 1, '首个注册账号应认领匿名注入的示例消息');
+    assert.equal(listA[0].traceId, res.json.data.traceId);
   });
 });
 

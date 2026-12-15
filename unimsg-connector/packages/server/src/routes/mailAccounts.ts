@@ -13,12 +13,15 @@ import { Router, type Request, type Response } from 'express';
 import { currentMailAccounts, MailAccountsError, maskMailAddress, type MailAccountsStore } from '../services/mailAccounts';
 import { testMailAccountInput } from '../services/mailAccountTest';
 import { createMailAccountFromInput, type MailAccountInput } from '../config/runtime';
+import type { AuthedRequest } from '../middlewares/auth';
 
 export interface MailAccountsRouterDeps {
   /** 单测注入：内存 store（避免写真实文件） */
   store?: MailAccountsStore;
   /** 单测注入：测试连接实现（避免真实 IMAP/SMTP 网络） */
   testAccount?: typeof testMailAccountInput;
+  /** 机器主人解析（P0-1 邮箱账号级）：非主人成员只能看到/操作自己名下的邮箱 */
+  machineOwnerId?: () => string | undefined;
 }
 
 function sendError(res: Response, e: unknown): void {
@@ -65,17 +68,57 @@ export function mailAccountsRouter(deps: MailAccountsRouterDeps = {}): Router {
   const store = (): MailAccountsStore => deps.store ?? currentMailAccounts();
   const testAccount = deps.testAccount ?? testMailAccountInput;
 
-  r.get('/mail/accounts', (_req: Request, res: Response) => {
+  const callerOf = (req: Request) => (req as AuthedRequest).user;
+  const ownerIsCaller = (req: Request): boolean => {
+    const user = callerOf(req);
+    if (!user) return true;
+    const machineOwner = deps.machineOwnerId?.();
+    return Boolean(machineOwner && user.id === machineOwner);
+  };
+  /**
+   * 验证/删除类操作：成员只能动「自己名下的本地邮箱」；
+   * .env 账号、别人的账号、以及不存在的 key 一律先返回 403（不进入业务逻辑）。
+   */
+  const canMutateExistingKey = (req: Request, key: string): boolean => {
+    const user = callerOf(req);
+    if (!user) return true;
+    if (ownerIsCaller(req)) return true;
+    const storeRef = store();
+    return storeRef.sourceOf(key) === 'file' && storeRef.ownerOf(key) === user.id;
+  };
+  /** 归属校验失败统一文案 */
+  const forbidden = (res: Response): void => {
+    res.status(403).json({
+      ok: false,
+      error: '只能操作自己名下的邮箱账号；机器级（.env）或其他成员的邮箱只有机器主人能管理。',
+    });
+  };
+
+  r.get('/mail/accounts', (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
       const snapshot = store().snapshot();
+      const user = callerOf(req);
+      const machineOwner = deps.machineOwnerId?.();
+      // 数据隔离（P0/F1）：成员只看得到自己名下导入的邮箱；
+      // .env 来源（ownerId 缺省）是机器级资源，只有机器主人（或未建账号的部署模式）可见。
+      const visibleKeys = new Set(
+        snapshot.accounts
+          .filter((a) => {
+            if (!user) return true;
+            if (a.ownerId) return a.ownerId === user.id;
+            return Boolean(machineOwner && user.id === machineOwner);
+          })
+          .map((a) => a.key),
+      );
       res.json({
         ok: true,
         data: {
-          accounts: snapshot.masked,
+          accounts: snapshot.masked.filter((m) => visibleKeys.has(m.key)),
           // P3：认证接口只给 basename，不暴露本机绝对路径
           filePath: basename(snapshot.filePath),
-          issues: snapshot.issues,
+          // 配置告警只给能看到全部机器级账号的人（成员视角不暴露主人的配置状况）
+          issues: !user || ownerIsCaller(req) ? snapshot.issues : [],
           providers: ['qq', '163', '126', 'yeah', 'gmail', 'outlook', 'icloud', 'custom'],
         },
       });
@@ -109,6 +152,15 @@ export function mailAccountsRouter(deps: MailAccountsRouterDeps = {}): Router {
     res.setHeader('Cache-Control', 'no-store');
     try {
       const body = bodyObject(req);
+      const user = callerOf(req);
+      // 先做归属校验：同 key 已存在（.env / 别人的本地账号）且无权管理 → 403，
+      // 防止成员借“保存”覆盖或接管机器主人的邮箱配置。新建 key 允许（归到自己名下）。
+      const builtKey = createMailAccountFromInput(body as MailAccountInput).account?.key;
+      if (builtKey && store().accountOf(builtKey) && !canMutateExistingKey(req, builtKey)) {
+        forbidden(res);
+        return;
+      }
+      const ownerId = user?.id;
       const wantVerify = body.verify === true;
       if (wantVerify) {
         // 先做一次真实 IMAP/SMTP 登录自检：通过才保存并直接标记已验证（「测试通过才保存」语义）
@@ -131,7 +183,7 @@ export function mailAccountsRouter(deps: MailAccountsRouterDeps = {}): Router {
           });
           return;
         }
-        const saved = store().addOrUpdate(body as MailAccountInput);
+        const saved = store().addOrUpdate(body as MailAccountInput, { ownerId });
         const marked = store().markVerified(saved.account.key);
         const source = marked.snapshot.sources[saved.account.key] ?? 'file';
         res.status(201).json({
@@ -146,7 +198,7 @@ export function mailAccountsRouter(deps: MailAccountsRouterDeps = {}): Router {
         });
         return;
       }
-      const { account, warnings, snapshot } = store().addOrUpdate(body as MailAccountInput);
+      const { account, warnings, snapshot } = store().addOrUpdate(body as MailAccountInput, { ownerId });
       const source = snapshot.sources[account.key] ?? 'file';
       res.status(201).json({
         ok: true,
@@ -167,6 +219,10 @@ export function mailAccountsRouter(deps: MailAccountsRouterDeps = {}): Router {
     res.setHeader('Cache-Control', 'no-store');
     try {
       const key = String(req.params.key ?? '');
+      if (!canMutateExistingKey(req, key)) {
+        forbidden(res);
+        return;
+      }
       const storeRef = store();
       const account = storeRef.accountOf(key);
       if (!account) {
@@ -211,7 +267,12 @@ export function mailAccountsRouter(deps: MailAccountsRouterDeps = {}): Router {
   r.delete('/mail/accounts/:key', (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
-      const { removed, snapshot } = store().remove(String(req.params.key ?? ''));
+      const key = String(req.params.key ?? '');
+      if (!canMutateExistingKey(req, key)) {
+        forbidden(res);
+        return;
+      }
+      const { removed, snapshot } = store().remove(key);
       res.json({
         ok: true,
         data: {

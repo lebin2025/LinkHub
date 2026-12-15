@@ -84,7 +84,14 @@ export function maskAddress(address: string): string {
  *    绝不能显示「已连接本人账号：XXX」——那是别人的账号。
  * 不传 = 机器主人 / 单用户部署，行为与以前一致。
  */
-export function listAccounts(opts: { accountId?: string } = {}): AccountView[] {
+export function listAccounts(opts: {
+  /** 非机器主人的成员账号 id（成员视角） */
+  accountId?: string;
+  /** 当前查看者 id（主人视角也传，用于过滤邮箱归属；缺省 = 未登录/部署令牌） */
+  viewerId?: string;
+  /** 机器主人 id：用于区分 .env 机器级邮箱 vs 成员自己的邮箱 */
+  machineOwnerId?: string;
+} = {}): AccountView[] {
   const isMemberView = Boolean(opts.accountId);
   return Object.values(Platform).map((platform) => {
     const r = config.runtime[platform];
@@ -112,7 +119,19 @@ export function listAccounts(opts: { accountId?: string } = {}): AccountView[] {
     view.usableByViewer = platform === Platform.FEISHU || !isMemberView;
     if (platform === Platform.MAIL) {
       const mailStore = peekMailAccounts();
-      view.accounts = config.mail.accounts.map((a) => ({
+      const viewerId = opts.viewerId ?? opts.accountId;
+      const machineOwner = opts.machineOwnerId;
+      const isOwnerView = !viewerId || !machineOwner || viewerId === machineOwner;
+      /**
+       * 邮箱可见范围（P0-1 邮箱账号级）：
+       *  - 主人 / 未登录：机器级 .env 账号 + 主人自己名下的本地账号；
+       *  - 成员：只看自己名下的本地账号（看不到主人的机器级邮箱）。
+       */
+      const visible = config.mail.accounts.filter((a) => {
+        if (isOwnerView) return a.ownerId === undefined || a.ownerId === machineOwner || a.ownerId === viewerId;
+        return a.ownerId === viewerId;
+      });
+      view.accounts = visible.map((a) => ({
         ...mailAccountSummary(a),
         // 地址脱敏下发：账号页用 key/label 区分，避免截图/日志泄露完整邮箱
         address: maskAddress(a.address),
@@ -120,7 +139,17 @@ export function listAccounts(opts: { accountId?: string } = {}): AccountView[] {
         // 账号来源：.env 还是本地导入文件（个人版「连接账号」页导入的显示 file）
         source: mailStore?.sourceOf(a.key) ?? 'env',
       }));
-      view.issues = config.mail.issues.map((i) => ({ level: i.level, message: i.message }));
+      view.issues = isOwnerView ? config.mail.issues.map((i) => ({ level: i.level, message: i.message })) : undefined;
+      if (isMemberView) {
+        if (visible.length > 0) {
+          // 成员自己导入了邮箱：对他而言邮箱就是账号级可用通道（不再被当成主人独占的机器级资源）
+          view.ownerScope = 'account';
+          view.usableByViewer = true;
+        } else {
+          view.ownerScope = 'machine';
+          view.usableByViewer = false;
+        }
+      }
     }
     // 微信：real 模式下"配了地址"不等于"桥活着且在 rpa 模式"。
     // 这里只读探针缓存（不发请求），把实测结果写进告警；没探测过就触发一次后台探测。

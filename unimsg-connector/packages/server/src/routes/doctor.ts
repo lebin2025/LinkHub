@@ -15,7 +15,7 @@
  *  - 单个探针抛错【不是 500】：FAIL / SKIP 都是合法自检结论（与 CLI 退出码语义一致），
  *    只有路由自身异常（输入装配 / 序列化挂了）才回 500。
  */
-import { Router } from 'express';
+import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { config } from '../config';
 import { receiveEnabled } from '../services/identity';
 import {
@@ -111,13 +111,16 @@ function internalFailCheck(e: unknown): CheckResult {
 /** 依赖注入点：生产默认用与 CLI 相同的 runProbes；单测传抛错桩验证「探针失败不 500」 */
 export interface DoctorRouterDeps {
   runProbes?: typeof runProbes;
+  /** 路由级守卫（自检会真实探测邮箱/平台凭据，生产挂 machineOwnerOnly；必须挂在具体路由上） */
+  guard?: RequestHandler;
 }
 
 export function doctorRouter(deps: DoctorRouterDeps = {}): Router {
   const runProbesImpl = deps.runProbes ?? runProbes;
   const r = Router();
 
-  r.get('/doctor', async (_req, res) => {
+  const guard: RequestHandler = deps.guard ?? ((_req: Request, _res: Response, next: NextFunction) => next());
+  r.get('/doctor', guard, async (_req, res) => {
     try {
       const generatedAt = new Date().toISOString();
       let checks: CheckResult[];

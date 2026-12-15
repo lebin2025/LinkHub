@@ -6,16 +6,17 @@
  *  - 这个接口只汇总**进程内已知状态**（平台通道、运行计数、配置边界），
  *    不发任何出站请求，因此可以随时点、不会误触平台限流。
  */
-import { Router } from 'express';
+import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { config } from '../config';
 import { snapshot } from '../core/metrics';
 import { sendCapabilities } from '../services/outbound';
 import { listAccounts } from '../services/account';
 
-export function diagnosticsRouter(): Router {
+export function diagnosticsRouter(guard?: RequestHandler): Router {
   const r = Router();
+  const pass: RequestHandler = guard ?? ((_req: Request, _res: Response, next: NextFunction) => next());
 
-  r.get('/doctor/summary', (_req, res) => {
+  r.get('/doctor/summary', pass, (_req, res) => {
     res.json({
       ok: true,
       data: {

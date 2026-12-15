@@ -13,6 +13,7 @@
     "test:web": "pnpm --filter @unimsg/web test",
     "e2e": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e.ps1",
     "e2e:sh": "bash scripts/e2e.sh",
+    "test:acceptance": "node --test scripts/acceptance/real-api.test.mjs",
     "deliver": "node scripts/deliver.mjs",
     "app:build": "pnpm --filter linkhub-desktop build",
     "desktop:icon": "python desktop/scripts/make-icon.py",

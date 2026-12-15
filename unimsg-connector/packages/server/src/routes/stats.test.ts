@@ -109,3 +109,45 @@ test('stats/overview 每次请求重新计算（数据变化后数字与 generat
     assert.ok(Date.parse(second.data.generatedAt) >= Date.parse(first.data.generatedAt));
   });
 });
+
+test('GET /api/stats/overview 按登录账号隔离：成员只统计自己的消息（P0/F1）', async () => {
+  const ownerMsg = msg({ ownerId: 'owner-1' });
+  const memberMsg = msg({ ownerId: 'member-1', platform: Platform.MAIL });
+  const all = [ownerMsg, memberMsg];
+  const src: StatsSource = {
+    listMessages: (viewerId?: string) => (viewerId ? all.filter((m) => m.ownerId === viewerId) : all),
+    getLoopLog: (t: string, viewerId?: string) => {
+      if (!viewerId) return [];
+      return [];
+    },
+    dlqCount: (viewerId?: string) => (viewerId === 'member-1' ? 1 : 3),
+  };
+  const app = express();
+  app.use((req, _res, next) => {
+    const authz = String(req.headers.authorization ?? '');
+    const id = authz === 'Bearer member-token' ? 'member-1' : authz === 'Bearer owner-token' ? 'owner-1' : undefined;
+    if (id) (req as unknown as { user?: { id: string } }).user = { id };
+    next();
+  });
+  app.use('/api', statsRouter(src));
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    // 成员：只看到自己那 1 条，死信计数也是自己的（不是全机 3）
+    const asMember: any = await (await fetch(`${base}/api/stats/overview`, { headers: { Authorization: 'Bearer member-token' } })).json();
+    assert.equal(asMember.data.totals.messages, 1);
+    assert.equal(asMember.data.dlq, 1);
+
+    // 主人：只看到自己那 1 条
+    const asOwner: any = await (await fetch(`${base}/api/stats/overview`, { headers: { Authorization: 'Bearer owner-token' } })).json();
+    assert.equal(asOwner.data.totals.messages, 1);
+    assert.equal(asOwner.data.dlq, 3);
+
+    // 无登录（部署令牌）：全量口径不变
+    const allView: any = await (await fetch(`${base}/api/stats/overview`)).json();
+    assert.equal(allView.data.totals.messages, 2);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

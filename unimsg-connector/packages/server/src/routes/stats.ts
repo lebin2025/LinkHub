@@ -6,14 +6,23 @@
  * 数据源由调用方注入（主代理用 MessageService / Repository 适配 StatsSource）。
  */
 import { Router } from 'express';
+import type { AuthedRequest } from '../middlewares/auth';
 import { computeStats, type StatsSource } from '../services/stats';
 
 export function statsRouter(src: StatsSource): Router {
   const r = Router();
 
   // GET /stats/overview → 200 { ok: true, data: StatsOverview }
-  r.get('/stats/overview', (_req, res) => {
-    res.json({ ok: true, data: computeStats(src) });
+  // 登录成员只看得到自己账号的消息口径（F1）；部署令牌/无登录 = 全量口径。
+  r.get('/stats/overview', (req, res) => {
+    const viewerId = (req as AuthedRequest).user?.id;
+    const scoped: StatsSource = {
+      listMessages: () => src.listMessages(viewerId),
+      getLoopLog: (traceId) => src.getLoopLog(traceId, viewerId),
+      dlqCount: () => src.dlqCount(viewerId),
+      ...(src.rules ? { rules: () => src.rules!() } : {}),
+    };
+    res.json({ ok: true, data: computeStats(scoped) });
   });
 
   return r;
