@@ -19,7 +19,7 @@ import { Router } from 'express';
 import { Platform } from '@unimsg/shared';
 import { config } from '../config';
 import { accountIsolationEnabled, platformAccountOwner } from '../services/platformAccountIsolation';
-import { receiveEnabled, resolveIdentity } from '../services/identity';
+import { getFeishuReceiveError, receiveEnabled, resolveIdentity } from '../services/identity';
 import { usableIsolatedMail } from '../services/isolatedMailAccounts';
 import { agentOnline, agentTokenFor } from '../services/wechatAgent';
 import { dingtalkReceiveStatus } from '../services/dingtalkAccounts';
@@ -160,10 +160,19 @@ function isolatedChecks(): CheckResult[] {
       const feishuView = (() => { try { return resolveIdentity(Platform.FEISHU); } catch { return undefined; } })();
       if (feishuView?.user.linked) {
         const running = feishuAccountPollStatus(owner).running;
-        push(Platform.FEISHU, 'feishu:receive', '飞书收信通道', running ? 'PASS' : 'FAIL',
-          running ? '本账号的飞书消息轮询正在运行，新消息会自动收进收件箱。'
-            : '本账号已授权飞书，但收信轮询没有在运行（常见于服务重启后未恢复）。',
-          running ? undefined : '点「刷新状态」或重新授权一次；系统每 30 秒也会自动重试拉起。');
+        const receiveError = getFeishuReceiveError();
+        if (receiveError) {
+          push(Platform.FEISHU, 'feishu:receive', '飞书收信通道', 'FAIL',
+            `飞书收信轮询报错：${receiveError}`,
+            '按上面报错处理：权限不足需在飞书开放平台开通对应「用户身份权限」并发布应用版本后重新授权；令牌失效请重新连接飞书本人账号。');
+        } else if (running) {
+          push(Platform.FEISHU, 'feishu:receive', '飞书收信通道', 'PASS',
+            '本账号的飞书消息轮询正在运行，新消息会自动收进收件箱（轮询延迟 5–30 秒；群里默认只收 @你 的消息）。');
+        } else {
+          push(Platform.FEISHU, 'feishu:receive', '飞书收信通道', 'FAIL',
+            '本账号已授权飞书，但收信轮询没有在运行（常见于服务重启后未恢复）。',
+            '点「刷新状态」或重新授权一次；系统每 30 秒也会自动重试拉起。');
+        }
       }
       const ding = dingtalkReceiveStatus();
       if (ding.state !== 'not_linked') {
