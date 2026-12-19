@@ -303,9 +303,10 @@ test('同一服务两名评委：钉钉登录、收发、名录、登出、重�
   await checkReceiver(b, 'running');
   await stopDingtalkAccounts();
   startDingtalkAccounts(svc, [a.id, b.id]);
-  await eventually(() => readFileSync(join(b.home, 'streams.log'), 'utf8').trim().split('\n').length === 2,
+  // 默认（群筛选留空）每个账号订阅 all-direct + all-group 两条：B 重启后再起 2 条 → 4 条；A 已注销不恢复，保持 2 条
+  await eventually(() => readFileSync(join(b.home, 'streams.log'), 'utf8').trim().split('\n').length === 4,
     '重启只恢复仍授权的 B 账号');
-  assert.equal(readFileSync(join(a.home, 'streams.log'), 'utf8').trim().split('\n').length, 1);
+  assert.equal(readFileSync(join(a.home, 'streams.log'), 'utf8').trim().split('\n').length, 2);
   assert.equal((await a.status()).authenticated, false);
   assert.equal((await b.status()).authenticated, true);
   assert.equal((await b.messages()).filter((m: any) => m.traceId === msgB.traceId).length, 1);

@@ -62,9 +62,10 @@ describe('AiSuggestion 识别来源标注', () => {
     expect(screen.queryByText(/MiMo/)).not.toBeInTheDocument();
   });
 
-  it('意图尚未返回时显示分析中，不显示来源标注', () => {
+  it('无分析结果时不显示来源标注，也不再一直显示分析中', () => {
     setup({});
-    expect(screen.getByText('分析中…')).toBeInTheDocument();
+    expect(screen.queryByText('分析中…')).not.toBeInTheDocument();
+    expect(screen.getByText(/暂无 AI 分析结果/)).toBeInTheDocument();
     expect(screen.queryByText(/MiMo/)).not.toBeInTheDocument();
     expect(screen.queryByText('关键词规则')).not.toBeInTheDocument();
   });

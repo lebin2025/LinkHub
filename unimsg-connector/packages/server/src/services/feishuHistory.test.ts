@@ -229,7 +229,7 @@ test('importFeishuHistory：超过单次 150 条会续拉；有窗口/上限/日
   assert.ok(logs.every((line) => !line.includes('历史消息 0') && !line.includes('历史消息 159')));
 });
 
-test('importFeishuHistory：映射跳过自己/撤回/系统/未知类型/空正文/未@我的群消息；打 importedHistory 且幂等', async () => {
+test('importFeishuHistory：映射跳过自己/撤回/系统/未知类型/空正文；默认群普通消息也导入；打 importedHistory 且幂等', async () => {
   const { repo, svc } = makeSvc();
   const oldGroups = config.identity.feishu.groupIds;
   config.identity.feishu.groupIds = [];
@@ -249,7 +249,7 @@ test('importFeishuHistory：映射跳过自己/撤回/系统/未知类型/空正
       rawText('om_p7', t0 + 6000, '   '),
     ];
     const groupMessages: FeishuUserMessageRaw[] = [
-      rawText('om_g1', NOW - 4 * HOUR, '群里普通消息不导入'),
+      rawText('om_g1', NOW - 4 * HOUR, '群里普通消息也导入'),
       rawText('om_g2', NOW - 4 * HOUR + 1000, '群里@我的消息', {
         mentions: [{ id: { open_id: SELF }, name: '我' }],
       }),
@@ -264,20 +264,22 @@ test('importFeishuHistory：映射跳过自己/撤回/系统/未知类型/空正
     });
     assert.equal(summary.conversations, 2);
     assert.equal(summary.fetchedMessages, 9);
-    assert.equal(summary.added, 3);
+    assert.equal(summary.added, 4);
     assert.equal(summary.duplicates, 0);
-    assert.equal(summary.skipped, 6);
+    assert.equal(summary.skipped, 5);
     assert.equal(summary.failedConversations, 0);
     assert.deepEqual(summary.errors, []);
 
     const stored = repo.list({ platform: Platform.FEISHU });
-    assert.deepEqual(stored.map((m) => m.externalId).sort(), ['om_g2', 'om_p1', 'om_p5']);
+    assert.deepEqual(stored.map((m) => m.externalId).sort(), ['om_g1', 'om_g2', 'om_p1', 'om_p5']);
     assert.ok(stored.every((m) => m.importedHistory === true));
     assert.ok(stored.every((m) => m.intent === undefined), '历史导入不应触发 AI 意图识别');
     const groupMsg = stored.find((m) => m.externalId === 'om_g2')!;
     assert.equal(groupMsg.conversation?.type, 'group');
     assert.equal(groupMsg.conversation?.title, '项目群');
     assert.equal(groupMsg.body, '群里@我的消息');
+    const plainGroup = stored.find((m) => m.externalId === 'om_g1')!;
+    assert.equal(plainGroup.body, '群里普通消息也导入');
 
     // 入库走 history_import trace，不触发自动回复/富化
     for (const msg of stored) {
@@ -297,9 +299,9 @@ test('importFeishuHistory：映射跳过自己/撤回/系统/未知类型/空正
     });
     assert.equal(again.fetchedMessages, 9);
     assert.equal(again.added, 0);
-    assert.equal(again.duplicates, 3);
-    assert.equal(again.skipped, 6);
-    assert.equal(repo.list({ platform: Platform.FEISHU }).length, 3);
+    assert.equal(again.duplicates, 4);
+    assert.equal(again.skipped, 5);
+    assert.equal(repo.list({ platform: Platform.FEISHU }).length, 4);
   } finally {
     config.identity.feishu.groupIds = oldGroups;
   }
