@@ -40,6 +40,18 @@ export const FEISHU_USER_STATE_VERSION = 1;
 /** 请求间最小间隔：飞书按接口 QPS 限流，串行 + 100ms 足够温和 */
 export const REQUEST_GAP_MS = 100;
 
+/** 最近一轮轮询快照（只给自检/诊断读，不含令牌；key 为 ownerId，非隔离档为空串） */
+export interface FeishuPollerSnapshot {
+  lastAttemptAt?: number;
+  lastOkAt?: number;
+  lastError?: string;
+  lastResult?: PollUserOnceResult;
+}
+const snapshots = new Map<string, FeishuPollerSnapshot>();
+export function feishuPollerSnapshot(ownerId?: string): FeishuPollerSnapshot | undefined {
+  return snapshots.get(ownerId ?? '');
+}
+
 export interface FeishuUserReceiveState {
   version: typeof FEISHU_USER_STATE_VERSION;
   /** 授权用户 open_id：用于过滤自己发的消息（拿不到时跳过过滤并告警） */
@@ -396,9 +408,12 @@ export function startFeishuUserPoller(svc: MessageService): FeishuUserPollerHand
     }
   };
 
+  const snapKey = owner ?? '';
   const pollOnce = async (): Promise<void> => {
     if (stopped || running) return;
     running = true;
+    const snap = snapshots.get(snapKey) ?? {};
+    snapshots.set(snapKey, { ...snap, lastAttemptAt: Date.now() });
     try {
       const result = await pollFeishuUserOnce({
         state,
@@ -437,8 +452,10 @@ export function startFeishuUserPoller(svc: MessageService): FeishuUserPollerHand
         );
       }
       if (result.failedChats === 0) setFeishuReceiveError(undefined);
+      snapshots.set(snapKey, { lastAttemptAt: snap.lastAttemptAt, lastOkAt: Date.now(), lastResult: result });
     } catch (e) {
       const message = errMessage(e);
+      snapshots.set(snapKey, { ...(snapshots.get(snapKey) ?? {}), lastError: message });
       const key = `round#${message}`;
       if (!reportedErrors.has(key)) {
         reportedErrors.add(key);

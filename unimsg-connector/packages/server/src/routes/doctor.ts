@@ -24,6 +24,10 @@ import { usableIsolatedMail } from '../services/isolatedMailAccounts';
 import { agentOnline, agentTokenFor } from '../services/wechatAgent';
 import { dingtalkReceiveStatus } from '../services/dingtalkAccounts';
 import { feishuAccountPollStatus } from '../services/feishuAccounts';
+import { platformAccountScope } from '../services/platformAccountIsolation';
+import { feishuPollerSnapshot } from '../stream/feishuUserPoller';
+import { feishuUserAuth } from '../connectors/feishuUserAuth';
+import { fetchUserChats, feishuChatTypesEnabled } from '../connectors/feishuUserReceive';
 import {
   PROBE_TIMEOUT_MS,
   runProbes,
@@ -118,7 +122,7 @@ function internalFailCheck(e: unknown): CheckResult {
  * 账号隔离档（线上分享版）的「一键自检」：只检查当前登录账号的个人收发链路，
  * 不跑桌面版机器人探针（线上没有机器人通道），也不发起任何出站请求。
  */
-function isolatedChecks(): CheckResult[] {
+async function isolatedChecks(): Promise<CheckResult[]> {
   const checks: CheckResult[] = [];
   const push = (
     group: CheckResult['group'], id: string, title: string, status: CheckResult['status'], detail: string, hint?: string,
@@ -161,17 +165,48 @@ function isolatedChecks(): CheckResult[] {
       if (feishuView?.user.linked) {
         const running = feishuAccountPollStatus(owner).running;
         const receiveError = getFeishuReceiveError();
+        const snap = feishuPollerSnapshot(owner);
+        const stats = snap?.lastResult
+          ? `最近一轮：拉取 ${snap.lastResult.fetchedChats} 个会话 / ${snap.lastResult.fetchedMessages} 条消息，新入库 ${snap.lastResult.added} 条，跳过 ${snap.lastResult.skipped} 条${snap.lastError ? `；本轮报错：${snap.lastError}` : ''}`
+          : '尚未完成过一轮轮询';
+        const lastOk = snap?.lastOkAt ? `；上次成功 ${Math.max(0, Math.round((Date.now() - snap.lastOkAt) / 1000))} 秒前` : '';
         if (receiveError) {
           push(Platform.FEISHU, 'feishu:receive', '飞书收信通道', 'FAIL',
-            `飞书收信轮询报错：${receiveError}`,
+            `飞书收信轮询报错：${receiveError}（${stats}）`,
             '按上面报错处理：权限不足需在飞书开放平台开通对应「用户身份权限」并发布应用版本后重新授权；令牌失效请重新连接飞书本人账号。');
         } else if (running) {
           push(Platform.FEISHU, 'feishu:receive', '飞书收信通道', 'PASS',
-            '本账号的飞书消息轮询正在运行，新消息会自动收进收件箱（轮询延迟 5–30 秒；群里默认只收 @你 的消息）。');
+            `本账号的飞书消息轮询正在运行${lastOk}；${stats}。`);
         } else {
           push(Platform.FEISHU, 'feishu:receive', '飞书收信通道', 'FAIL',
-            '本账号已授权飞书，但收信轮询没有在运行（常见于服务重启后未恢复）。',
+            `本账号已授权飞书，但收信轮询没有在运行（常见于服务重启后未恢复）；${stats}${lastOk}。`,
             '点「刷新状态」或重新授权一次；系统每 30 秒也会自动重试拉起。');
+        }
+        // 实时验证会话枚举：确认能否列出「单聊」和群（私聊收不到多半是单聊没被列出）
+        try {
+          const probe = await Promise.race([
+            platformAccountScope(owner, async () => {
+              const token = await feishuUserAuth().accessToken();
+              const res = await fetchUserChats(token, { baseUrl: config.platforms.feishu.baseUrl, maxChats: 300 });
+              return {
+                total: res.chats.length,
+                p2p: res.chats.filter((c) => c.chatMode === 'p2p').length,
+                group: res.chats.filter((c) => c.chatMode && c.chatMode !== 'p2p').length,
+                degraded: !feishuChatTypesEnabled(),
+              };
+            }),
+            new Promise<never>((_, reject) => setTimeout(() => reject(new Error('请求超时（8 秒）')), 8000)),
+          ]);
+          push(Platform.FEISHU, 'feishu:chat-list', '飞书会话枚举（实时）',
+            probe.p2p > 0 ? 'PASS' : 'FAIL',
+            `当前能列出 ${probe.total} 个会话（单聊 ${probe.p2p} / 群 ${probe.group}）`
+              + `${probe.degraded ? '；已降级为不带 types 的群列表（单聊枚举不可用）' : ''}。`,
+            probe.p2p === 0
+              ? '没有列出任何单聊会话，所以别人私聊你时轮询抓不到。请把这条自检结果截图发给开发者。'
+              : undefined);
+        } catch (e) {
+          push(Platform.FEISHU, 'feishu:chat-list', '飞书会话枚举（实时）', 'FAIL',
+            `读取飞书会话列表失败：${e instanceof Error ? e.message : String(e)}`);
         }
       }
       const ding = dingtalkReceiveStatus();
@@ -227,7 +262,7 @@ export function doctorRouter(deps: DoctorRouterDeps = {}): Router {
       if (accountIsolationEnabled()) {
         // 账号隔离档：按当前登录账号检查个人收发链路（纯本地状态，不出网）
         try {
-          checks = isolatedChecks().map(redactCheck);
+          checks = (await isolatedChecks()).map(redactCheck);
         } catch (e) {
           checks = [internalFailCheck(e)];
         }
