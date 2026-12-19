@@ -159,6 +159,28 @@ export const APP_CONFIG_GROUPS: AppConfigGroupDef[] = [
   },
 ];
 
+/** 隔离档（个人账号收发）下飞书只保留本人授权要用的两项；群接收/长连接/校验都是机器人通道的，不显示。 */
+const ISOLATED_FEISHU_FIELD_KEYS = new Set(['appId', 'appSecret']);
+
+/**
+ * 账号隔离档的高级配置只给「个人账号收发」用得上的分组：
+ *  - 飞书：仅 App ID / App Secret（本人 OAuth 授权用，不做机器人收发）；
+ *  - AI 模型（可选）；
+ *  - 钉钉机器人 / 微信桥 / 群接收 / 长连接等整机（桌面版）能力一律不显示。
+ */
+export function appConfigGroupsFor(isolated: boolean): AppConfigGroupDef[] {
+  if (!isolated) return APP_CONFIG_GROUPS;
+  return APP_CONFIG_GROUPS
+    .filter((group) => group.id === 'feishu' || group.id === 'llm')
+    .map((group) => (group.id === 'feishu'
+      ? {
+        ...group,
+        hint: '用你们公司的飞书自建应用：App ID 和 App Secret 用于让每位成员用自己的飞书账号授权登录（保存后到「连接账号 → 飞书」点「连接飞书本人账号」），不用于机器人收发。',
+        fields: group.fields.filter((field) => ISOLATED_FEISHU_FIELD_KEYS.has(field.key)),
+      }
+      : group));
+}
+
 export function findAppConfigGroup(id: AppConfigGroup): AppConfigGroupDef | undefined {
   return APP_CONFIG_GROUPS.find((group) => group.id === id);
 }

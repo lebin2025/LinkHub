@@ -38,7 +38,7 @@ import { Platform } from '../../types';
 import { RestartNotice } from './RestartNotice';
 import { interpretAppConfigSave } from './appConfigResult';
 import {
-  APP_CONFIG_GROUPS,
+  appConfigGroupsFor,
   humanizeMissingKeys,
   maxLengthOf,
   type AppConfigFieldDef,
@@ -96,6 +96,8 @@ export function AppConfigModal({
   onWechatInbox?: () => void;
 }) {
   const state = useAppState();
+  const isolated = state.health?.accountIsolation === true;
+  const groups = useMemo(() => appConfigGroupsFor(isolated), [isolated]);
   const { message: toast } = AntApp.useApp();
   const [config, setConfig] = useState<AppConfigView | null>(null);
   const [loading, setLoading] = useState(false);
@@ -120,7 +122,8 @@ export function AppConfigModal({
     setFormError('');
     setSaveResult(null);
     setApplied(false);
-    setActiveGroup(initialGroup);
+    const visible = appConfigGroupsFor(isolated);
+    setActiveGroup(visible.some((g) => g.id === initialGroup) ? initialGroup : (visible[0]?.id ?? initialGroup));
     void loadConfig();
     // 只在打开时加载；initialGroup 变化由父组件通过重新打开传入
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -245,7 +248,7 @@ export function AppConfigModal({
     const platforms: NonNullable<AppConfigUpdate['platforms']> = {};
     let llmConfig: Record<string, string> | undefined;
 
-    for (const group of APP_CONFIG_GROUPS) {
+    for (const group of groups) {
       const typed: Record<string, string | boolean> = {};
       for (const def of group.fields) {
         const path = fieldPath(group.id, def.key);
@@ -387,8 +390,6 @@ export function AppConfigModal({
       setRechecking(false);
     }
   }
-
-  const groups = useMemo(() => APP_CONFIG_GROUPS, []);
 
   function renderField(group: AppConfigGroupDef, def: AppConfigFieldDef): ReactNode {
     const existing = existingField(group.id, def.key);
