@@ -44,9 +44,8 @@ import { usableIsolatedMail } from './services/isolatedMailAccounts';
 const isolated = accountIsolationEnabled();
 if (isolated && (!isAbsolute((process.env.DATA_DIR ?? '').trim())
     || config.memoryOnly || !config.usersFile || config.authRequireLoginMode !== 'on'
-    || process.env.LINKHUB_REVIEW_SERVER === '1'
-    || process.env.NODE_ENV === 'production' && config.authRegistrationMode !== 'closed' && config.authSignupCode.length < 16)) {
-  console.error('[unimsg] 账号隔离版需要独立的绝对 DATA_DIR、持久化存储、强制账号登录；生产需关闭开放注册或设置至少 16 字符的注册邀请码，也不能同时启用模拟评审实例。');
+    || process.env.LINKHUB_REVIEW_SERVER === '1')) {
+  console.error('[unimsg] 账号隔离版需要独立的绝对 DATA_DIR、持久化存储、强制账号登录，也不能同时启用模拟评审实例。');
   process.exit(1);
 }
 

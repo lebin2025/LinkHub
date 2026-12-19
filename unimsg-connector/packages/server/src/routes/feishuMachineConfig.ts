@@ -13,7 +13,7 @@ import { Platform } from '@unimsg/shared';
 import { config, monorepoRoot, refreshRuntime } from '../config';
 import { accountIsolationEnabled } from '../services/platformAccountIsolation';
 import {
-  applyConfigPatch, localConfigFilePath, readLocalConfig, writeLocalConfigFile,
+  applyConfigPatch, isLocalAppliedEnvValue, localConfigFilePath, readLocalConfig, writeLocalConfigFile,
 } from '../services/localConfig';
 
 interface MachineConfigView {
@@ -30,6 +30,19 @@ function maskAppId(value: string): string {
   return value.slice(0, 6) + '***' + value.slice(-4);
 }
 
+/**
+ * 部署环境里显式写的飞书凭据才算「环境变量托管」。
+ * 注意：启动时本地 linkhub-config.json 会被合并进 process.env（见 applyLocalConfigToEnv），
+ * 那种值不是运维写死的 env，重启后不能据此把管理员页面锁成只读，否则会自锁。
+ */
+function managedByEnv(): boolean {
+  const envSet = (key: string): boolean => {
+    const value = (process.env[key] ?? '').trim();
+    return Boolean(value) && !isLocalAppliedEnvValue(key, value);
+  };
+  return envSet('FEISHU_APP_ID') || envSet('FEISHU_APP_SECRET');
+}
+
 function view(): MachineConfigView {
   const appId = config.platforms.feishu.appId;
   return {
@@ -37,7 +50,7 @@ function view(): MachineConfigView {
     appId: maskAppId(appId),
     hasSecret: Boolean(config.platforms.feishu.appSecret),
     redirectUri: config.feishuAuth.redirectUri,
-    managedByEnv: Boolean((process.env.FEISHU_APP_ID ?? '').trim() || (process.env.FEISHU_APP_SECRET ?? '').trim()),
+    managedByEnv: managedByEnv(),
   };
 }
 
@@ -69,7 +82,7 @@ export function feishuMachineConfigRouter() {
     }
 
     // .env 显式值优先：GUI 不能覆盖运维在部署环境写的凭据。
-    if ((process.env.FEISHU_APP_ID ?? '').trim() || (process.env.FEISHU_APP_SECRET ?? '').trim()) {
+    if (managedByEnv()) {
       res.status(400).json({
         ok: false,
         error: '飞书应用凭据已在服务器环境变量中配置，请直接联系部署人员修改 .env，本页无法覆盖。',
