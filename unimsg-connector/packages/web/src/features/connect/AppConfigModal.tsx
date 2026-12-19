@@ -297,10 +297,13 @@ export function AppConfigModal({
     }
 
     const identity: Record<string, string> = {};
-    const currentDingtalk = String(config?.identity?.dingtalk ?? 'auto');
-    if (personalOnly && currentDingtalk !== 'user') identity.dingtalk = 'user';
-    if (!personalOnly && currentDingtalk === 'user' && config?.identitySources?.dingtalk !== 'env') {
-      identity.dingtalk = 'auto';
+    // 隔离档只走本人账号收发（界面也不显示「只用我的钉钉账号」开关），不提交身份策略改动。
+    if (!isolated) {
+      const currentDingtalk = String(config?.identity?.dingtalk ?? 'auto');
+      if (personalOnly && currentDingtalk !== 'user') identity.dingtalk = 'user';
+      if (!personalOnly && currentDingtalk === 'user' && config?.identitySources?.dingtalk !== 'env') {
+        identity.dingtalk = 'auto';
+      }
     }
 
     const modes: Record<string, string> = {};
@@ -608,7 +611,7 @@ export function AppConfigModal({
             请补填 {missing.join('、')}，保存后按提示重新打开 LinkHub。
           </div>
         )}
-        {group.id === 'dingtalk' && renderPersonalOnly()}
+        {group.id === 'dingtalk' && !isolated && renderPersonalOnly()}
         <div className="app-config-fields">
           {group.fields.map((def) => renderField(group, def))}
         </div>
