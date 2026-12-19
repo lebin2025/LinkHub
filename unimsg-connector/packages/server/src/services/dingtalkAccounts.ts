@@ -116,8 +116,9 @@ async function reconcile(account: Account, force = false): Promise<void> {
     await client.getSelfOpenDingtalkId().catch(() => undefined);
     if (!service || accounts.get(account.ownerId) !== account || !scopedDingtalkReady()) return;
     const stream = new DingtalkPersonalStream(service, {
-      // 机器 owner 配置的额外群不属于其他人。默认个人事件范围仍由部署方控制。
-      profile: '', groupIds: [], ownerId: account.ownerId,
+      // 「高级配置 → 钉钉 → 接收普通发言的群」是整机级筛选（与飞书一致）：只决定额外收哪些群的普通发言，
+      // 不改变每个账号只用本人身份订阅/收取的事实。
+      profile: '', groupIds: config.identity.dingtalk.groupIds, ownerId: account.ownerId,
       log: () => {}, warn: () => console.warn('[dingtalk-user] 独立账号订阅异常，请检查钉钉连接状态'),
     });
     stream.start();
@@ -166,6 +167,16 @@ export function startDingtalkAccounts(svc: MessageService, ownerIds: readonly st
     }
   }, 45_000);
   healthTimer.unref?.();
+}
+
+/** 高级配置里改了「接收普通发言的群」后热应用：按新群列表重建每个已启动的钉钉订阅。 */
+export function refreshDingtalkGroupWatch(): void {
+  for (const account of [...accounts.values()]) {
+    if (!account.stream) continue;
+    void stopStream(account)
+      .then(() => { if (accounts.get(account.ownerId) === account) return reconcile(account, true); })
+      .catch(() => console.warn('[dingtalk-user] 应用新的群筛选设置失败，稍后会自动重试'));
+  }
 }
 
 export async function stopDingtalkAccounts(): Promise<void> {

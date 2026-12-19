@@ -155,7 +155,8 @@ export function createApp(svc: MessageService, options: CreateAppOptions = {}) {
   app.use('/api', apiAuth, feishuHistoryRouter(svc)); // Bearer 鉴权：飞书聊天记录历史导入（只读拉取）
   app.use('/api', apiAuth, onboardingRouter(svc)); // Bearer 鉴权：授权中心/首次使用向导聚合视图
   app.use('/api', apiAuth, mailAccountsRouter(options.mailAccounts)); // Bearer 鉴权：邮箱账号运行时导入（个人版）
-  app.use('/api', apiAuth, appConfigRouter(ownerOnly(svc)));
+  // 隔离档账号平权（与整机飞书配置一致）：高级配置对所有已登录账号可写；非隔离档仍只有主人账号可改。
+  app.use('/api', apiAuth, appConfigRouter(accountIsolationEnabled() ? undefined : ownerOnly(svc)));
   app.use('/api', apiAuth, contactsRouter(svc));
   app.use('/api', apiAuth, desktopRouter(svc));
   // 微信 RPA 操作的是「本机微信窗口」，和平台凭据一样属于机器级能力：

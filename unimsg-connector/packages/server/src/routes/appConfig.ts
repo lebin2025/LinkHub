@@ -14,6 +14,7 @@ import { basename } from 'node:path';
 import { Platform } from '@unimsg/shared';
 import { config, envFileSnapshot, monorepoRoot, refreshRuntime } from '../config';
 import { reconcileIdentityChannels } from '../services/identityChannels';
+import { refreshDingtalkGroupWatch } from '../services/dingtalkAccounts';
 import {
   applyConfigPatch,
   applyLocalWechatMode,
@@ -68,6 +69,27 @@ function hotApplyIdentity(local: LocalConfig, changedKeys: string[]): string[] {
   if (applied.length > 0) {
     // 立刻让接收通道协调器按新身份对齐（无需等重启/兜底定时器）
     reconcileIdentityChannels('身份设置热应用');
+  }
+  return applied;
+}
+
+/**
+ * 「接收普通发言的群」热应用（个人身份收信筛选，改完不用重启）：
+ *  - 飞书：轮询器每轮直接读 config.identity.feishu.groupIds，更新即生效；
+ *  - 钉钉：更新 config 后让已启动的订阅按新群列表重建（未登录的账号下次登录自然使用新列表）。
+ */
+function hotApplyGroupWatch(local: LocalConfig, changedKeys: string[]): string[] {
+  const applied: string[] = [];
+  if (changedKeys.includes('platforms.feishu.watchGroups')) {
+    config.identity.feishu.groupIds = (local.platforms?.feishu?.watchGroups ?? '')
+      .split(/[,，\s]+/u).map((v) => v.trim()).filter((v) => /^oc_[\w-]+$/.test(v));
+    applied.push('platforms.feishu.watchGroups');
+  }
+  if (changedKeys.includes('platforms.dingtalk.watchGroups')) {
+    config.identity.dingtalk.groupIds = [...new Set((local.platforms?.dingtalk?.watchGroups ?? '')
+      .split(/[,，\s]+/u).filter((id) => /^[a-zA-Z0-9_][a-zA-Z0-9_+./=-]{2,255}$/.test(id)))].slice(0, 5);
+    refreshDingtalkGroupWatch();
+    applied.push('platforms.dingtalk.watchGroups');
   }
   return applied;
 }
@@ -144,6 +166,7 @@ export function appConfigRouter(guard?: RequestHandler) {
         return;
       }
       const hotAppliedKeys = hotApplyIdentity(result.config, result.changedKeys);
+      hotAppliedKeys.push(...hotApplyGroupWatch(result.config, result.changedKeys));
       const wechatMode = result.config.modes?.wechat;
       if (result.changedKeys.includes('modes.wechat') && applyLocalWechatMode(wechatMode)) {
         refreshRuntime(Platform.WECHAT);

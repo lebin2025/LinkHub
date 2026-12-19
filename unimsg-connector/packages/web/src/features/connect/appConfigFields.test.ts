@@ -8,13 +8,16 @@ import {
 import { APP_CONFIG_LLM_FIELD_KEYS, APP_CONFIG_PLATFORM_FIELD_KEYS } from '../../services/api';
 
 describe('appConfigFields 契约对齐（二轮审计 P3 #6）', () => {
-  it('隔离档（个人账号收发）只保留飞书本人授权凭据与 AI 模型，不出现机器人/整机项', () => {
+  it('隔离档（个人账号收发）保留本人授权凭据与群筛选，不出现机器人凭据/微信桥/长连接等整机项', () => {
     expect(appConfigGroupsFor(false)).toBe(APP_CONFIG_GROUPS);
     const isolatedGroups = appConfigGroupsFor(true);
-    expect(isolatedGroups.map((group) => group.id)).toEqual(['feishu', 'llm']);
+    expect(isolatedGroups.map((group) => group.id)).toEqual(['feishu', 'dingtalk', 'llm']);
     const feishu = isolatedGroups.find((group) => group.id === 'feishu');
-    expect(feishu?.fields.map((field) => field.key)).toEqual(['appId', 'appSecret']);
-    expect(feishu?.hint).toContain('不用于机器人收发');
+    expect(feishu?.fields.map((field) => field.key)).toEqual(['appId', 'appSecret', 'watchGroups']);
+    expect(feishu?.hint).toContain('接收普通发言的群');
+    const dingtalk = isolatedGroups.find((group) => group.id === 'dingtalk');
+    expect(dingtalk?.fields.map((field) => field.key)).toEqual(['watchGroups']);
+    expect(dingtalk?.fields[0]?.note).toContain('从本人会话选群');
   });
 
   it('长度上限与后端一致：robotCode 128、provider 64、verifyToken 512', () => {
