@@ -133,8 +133,9 @@ export function createApp(svc: MessageService, options: CreateAppOptions = {}) {
   if (process.env.LINKHUB_REVIEW_SERVER === '1') app.use('/api', restrictReview);
   if (accountIsolationEnabled()) {
     // Machine-wide integrations are never enabled for an isolated shared deployment.
-    app.use(['/api/webhook', '/api/wechat', '/api/ingest', '/api/doctor',
-      '/api/diagnostics', '/api/auto-rules', '/api/desktop'], (_req, res) => {
+    // 注意：「连接诊断」的 /api/doctor 与 /api/doctor/summary 在隔离档按当前账号只读返回，不在此列。
+    app.use(['/api/webhook', '/api/wechat', '/api/ingest',
+      '/api/auto-rules', '/api/desktop'], (_req, res) => {
       res.status(403).json({ ok: false, error: '这个版本不提供这项功能。' });
     });
   }

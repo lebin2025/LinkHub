@@ -159,7 +159,7 @@ function ConnectSetup({ owner }: { owner: boolean }) {
 
   const isolated = state.health?.accountIsolation === true;
   const appConfig = isolated ? null : state.appConfig;
-  const runDoctor = (state.demoMode || isolated) ? undefined : services.api.runDoctor?.bind(services.api);
+  const runDoctor = state.demoMode ? undefined : services.api.runDoctor?.bind(services.api);
 
   const load = useCallback(async (silent = false): Promise<boolean> => {
     if (silent) setRefreshing(true);

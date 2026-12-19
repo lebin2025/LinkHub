@@ -16,8 +16,12 @@
  *    只有路由自身异常（输入装配 / 序列化挂了）才回 500。
  */
 import { Router } from 'express';
+import { Platform } from '@unimsg/shared';
 import { config } from '../config';
-import { receiveEnabled } from '../services/identity';
+import { accountIsolationEnabled, platformAccountOwner } from '../services/platformAccountIsolation';
+import { receiveEnabled, resolveIdentity } from '../services/identity';
+import { usableIsolatedMail } from '../services/isolatedMailAccounts';
+import { agentOnline, agentTokenFor } from '../services/wechatAgent';
 import {
   PROBE_TIMEOUT_MS,
   runProbes,
@@ -108,6 +112,72 @@ function internalFailCheck(e: unknown): CheckResult {
   };
 }
 
+/**
+ * 账号隔离档（线上分享版）的「一键自检」：只检查当前登录账号的个人收发链路，
+ * 不跑桌面版机器人探针（线上没有机器人通道），也不发起任何出站请求。
+ */
+function isolatedChecks(): CheckResult[] {
+  const checks: CheckResult[] = [];
+  const push = (
+    group: CheckResult['group'], id: string, title: string, status: CheckResult['status'], detail: string, hint?: string,
+  ): void => {
+    checks.push({ group, id, title, status, detail, ...(hint ? { hint } : {}) });
+  };
+  const owner = platformAccountOwner();
+  push('env', 'account:login', '登录账号', owner ? 'PASS' : 'FAIL',
+    owner ? '已登录：收件箱、授权与设置按本账号独立保存。' : '未识别到当前登录账号，请重新登录后再试。');
+
+  let mails: Array<{ address?: string }> = [];
+  try { mails = usableIsolatedMail(owner); } catch { mails = []; }
+  if (mails.length > 0) {
+    push(Platform.MAIL, 'mail:accounts', '邮箱账号', 'PASS',
+      `本账号已绑定 ${mails.length} 个已验证邮箱（${mails.map((item) => item.address ?? '已绑定').join('、')}）。`);
+  } else {
+    push(Platform.MAIL, 'mail:accounts', '邮箱账号', 'SKIP', '本账号还没有绑定邮箱账号。',
+      '到「连接账号 → 邮箱」添加并验证你的邮箱授权码。');
+  }
+
+  const identities: Array<[typeof Platform.FEISHU | typeof Platform.DINGTALK, string, string]> = [
+    [Platform.FEISHU, '飞书本人身份（OAuth 授权）', '飞书'],
+    [Platform.DINGTALK, '钉钉本人身份（设备码登录）', '钉钉'],
+  ];
+  for (const [platform, title, label] of identities) {
+    let view: ReturnType<typeof resolveIdentity> | undefined;
+    try { view = resolveIdentity(platform); } catch { view = undefined; }
+    if (view?.user.linked) {
+      push(platform, `${platform}:user-identity`, title, 'PASS', view.sendHint || `${label}本人账号已连接。`);
+    } else {
+      push(platform, `${platform}:user-identity`, title, 'SKIP', view?.user.hint || `${label}本人账号尚未连接。`,
+        `到「连接账号 → ${label}」完成本人的${label}授权。`);
+    }
+  }
+
+  try {
+    const token = owner ? agentTokenFor(owner) : '';
+    if (token && agentOnline(token)) {
+      push(Platform.WECHAT, 'wechat:agent', '微信助手', 'PASS', '本账号的微信助手在线，可收发个人微信消息。');
+    } else {
+      push(Platform.WECHAT, 'wechat:agent', '微信助手', 'SKIP', '本账号的微信助手当前不在线。',
+        '到「连接账号 → 微信」按引导在你自己的电脑上启动微信助手。');
+    }
+  } catch {
+    push(Platform.WECHAT, 'wechat:agent', '微信助手', 'SKIP', '暂时无法读取微信助手状态。');
+  }
+
+  if (config.llm.ready) {
+    push('llm', 'llm:config', 'AI 模型（可选）', 'PASS',
+      `已配置：${config.llm.provider || 'openai'} · ${config.llm.model || '默认模型'}（只检查配置存在，不发起外部请求）。`);
+  } else {
+    push('llm', 'llm:config', 'AI 模型（可选）', 'SKIP', '未配置 AI 模型，AI 辅助会走本地规则，不影响收发。',
+      '需要 AI 草稿可到「连接账号 → 高级配置 → AI 模型（可选）」填写。');
+  }
+
+  const dataDir = (process.env.DATA_DIR ?? '').trim();
+  push('env', 'storage:data-dir', '数据目录', dataDir ? 'PASS' : 'FAIL',
+    dataDir ? '已配置独立数据目录，账号、消息与配置保存在服务器数据卷。' : '未配置独立数据目录（DATA_DIR），重启后数据可能丢失。');
+  return checks;
+}
+
 /** 依赖注入点：生产默认用与 CLI 相同的 runProbes；单测传抛错桩验证「探针失败不 500」 */
 export interface DoctorRouterDeps {
   runProbes?: typeof runProbes;
@@ -121,15 +191,24 @@ export function doctorRouter(deps: DoctorRouterDeps = {}): Router {
     try {
       const generatedAt = new Date().toISOString();
       let checks: CheckResult[];
-      try {
-        // 与 CLI main() 同参：8s 通用超时；邮箱 25s / 大模型 20s 由 runProbes 内部默认值接管
-        const { checks: probeChecks } = await runProbesImpl(collectProbeInput(), {
-          timeoutMs: PROBE_TIMEOUT_MS,
-        });
-        checks = probeChecks.map(redactCheck);
-      } catch (e) {
-        // 关键语义：探针层抛错（个别探针没兜住）压成 FAIL 照常返回，绝不 500
-        checks = [internalFailCheck(e)];
+      if (accountIsolationEnabled()) {
+        // 账号隔离档：按当前登录账号检查个人收发链路（纯本地状态，不出网）
+        try {
+          checks = isolatedChecks().map(redactCheck);
+        } catch (e) {
+          checks = [internalFailCheck(e)];
+        }
+      } else {
+        try {
+          // 与 CLI main() 同参：8s 通用超时；邮箱 25s / 大模型 20s 由 runProbes 内部默认值接管
+          const { checks: probeChecks } = await runProbesImpl(collectProbeInput(), {
+            timeoutMs: PROBE_TIMEOUT_MS,
+          });
+          checks = probeChecks.map(redactCheck);
+        } catch (e) {
+          // 关键语义：探针层抛错（个别探针没兜住）压成 FAIL 照常返回，绝不 500
+          checks = [internalFailCheck(e)];
+        }
       }
       // 环境画像类接口按敏感口径处理：不落任何中间缓存
       res.setHeader('Cache-Control', 'no-store');
