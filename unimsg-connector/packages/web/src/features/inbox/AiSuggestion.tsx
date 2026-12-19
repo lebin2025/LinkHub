@@ -143,7 +143,10 @@ export function AiSuggestion({
   const [tab, setTab] = useState<AiTab>('analyze');
   /** 高光块按序号平移：三栏等宽，位置不依赖测量 */
   const tabIndex = Math.max(0, TABS.findIndex((item) => item.key === tab));
-  const pending = !message.intent;
+  // 只有「用户点了重新生成、正在等模型」才算生成中；
+  // 没有 intent 的历史导入/未分析消息不能一直显示成「正在生成…」（以前会永远转圈）。
+  const pending = regenerating;
+  const missingAnalysis = !message.intent && !regenerating;
   const fallback = !message.intent || message.intent === '未分类';
 
   // 来源标签取消息上记录的「当时」厂商，绝不固定写 MiMo；旧数据没有记录就只说「大模型识别」
@@ -275,6 +278,8 @@ export function AiSuggestion({
                       <span className="ai-facts__muted">主动发信，无需识别来信意图</span>
                     ) : pending ? (
                       <span className="ai-facts__muted">分析中…</span>
+                    ) : missingAnalysis ? (
+                      <span className="ai-facts__muted">暂无 AI 分析结果（历史导入或尚未分析的消息），可点右上角「重新生成」。</span>
                     ) : (
                       <>
                         <IntentTag intent={message.intent} />
@@ -349,7 +354,9 @@ export function AiSuggestion({
                 <div className={`ai-draft${pending ? ' is-pending' : ''}`}>
                   {pending
                     ? '正在根据消息内容生成回复草稿…'
-                    : message.replyDraft || '暂无草稿，可直接在下方输入回复。'}
+                    : message.replyDraft || (missingAnalysis
+                      ? '这条消息还没有 AI 草稿，可点右上角「重新生成」让 AI 分析，或直接在下方输入回复。'
+                      : '暂无草稿，可直接在下方输入回复。')}
                 </div>
                 <div className="ai-panel__actions">
                   <Button
