@@ -166,13 +166,20 @@ interface RawAnalysis {
 }
 
 export class LlmService {
-  private readonly o: LlmServiceOptions;
+  private readonly overrides: Partial<LlmServiceOptions>;
   private readonly maxCompletionTokens: number;
 
-  /** 不传参数时读取 config（启动即固定）；单测直接注入本地假端点 */
+  /** 不传参数时读取 config（每次调用取最新值：高级配置里改 AI 模型保存后即时生效）；单测直接注入本地假端点 */
   constructor(opts: Partial<LlmServiceOptions> = {}) {
+    this.overrides = opts;
+    this.maxCompletionTokens = opts.maxCompletionTokens ?? DEFAULT_MAX_COMPLETION_TOKENS;
+  }
+
+  /** 合并显式注入项与最新 config.llm：保存 AI 配置后现有实例无需重建即可生效 */
+  private get o(): LlmServiceOptions {
     const c = config.llm;
-    this.o = {
+    const opts = this.overrides;
+    return {
       mode: opts.mode ?? c.mode,
       provider: opts.provider ?? c.provider,
       endpoint: opts.endpoint ?? c.endpoint,
@@ -181,7 +188,6 @@ export class LlmService {
       timeoutMs: opts.timeoutMs ?? c.timeoutMs,
       minConfidence: opts.minConfidence ?? c.minConfidence,
     };
-    this.maxCompletionTokens = opts.maxCompletionTokens ?? DEFAULT_MAX_COMPLETION_TOKENS;
   }
 
   async analyze(msg: UnifiedMessage): Promise<LlmResult> {

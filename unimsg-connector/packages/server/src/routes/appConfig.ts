@@ -20,12 +20,14 @@ import {
   applyLocalWechatMode,
   buildAppConfigView,
   computeRestartRequired,
+  isLocalAppliedEnvValue,
   localConfigFilePath,
   readLocalConfig,
   updateWechatModeBaseline,
   writeLocalConfigFile,
   type LocalConfig,
 } from '../services/localConfig';
+import { resolveLlmRuntime } from '../config/runtime';
 
 function sendError(res: Response, status: number, message: string): void {
   res.status(status).json({ ok: false, error: message });
@@ -92,6 +94,30 @@ function hotApplyGroupWatch(local: LocalConfig, changedKeys: string[]): string[]
     applied.push('platforms.dingtalk.watchGroups');
   }
   return applied;
+}
+
+/**
+ * 「AI 模型（可选）」热应用：把本地配置里的 llm.* 合并进解析用的 env（显式 env 优先），
+ * 重新计算 config.llm —— LlmService 每次调用读最新 config.llm，所以保存后不用重启即可生效。
+ */
+function hotApplyLlm(local: LocalConfig, changedKeys: string[]): string[] {
+  const keys = changedKeys.filter((key) => key.startsWith('llm.'));
+  if (keys.length === 0) return [];
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  const explicit = (key: string): string => {
+    const value = (env[key] ?? '').trim();
+    return value && !isLocalAppliedEnvValue(key, value) ? value : '';
+  };
+  const llm = local.llm ?? {};
+  const pick = (envKey: string, localValue: string | undefined): string => explicit(envKey) || (localValue ?? '').trim();
+  env.LLM_PROVIDER = pick('LLM_PROVIDER', llm.provider);
+  env.LLM_API_KEY = pick('LLM_API_KEY', llm.apiKey);
+  env.LLM_ENDPOINT = pick('LLM_ENDPOINT', llm.baseUrl);
+  env.LLM_BASE_URL = explicit('LLM_BASE_URL');
+  env.LLM_MODEL = pick('LLM_MODEL', llm.model);
+  const next = resolveLlmRuntime(env);
+  Object.assign(config.llm, next, { apiKey: (env.LLM_API_KEY ?? '').trim() });
+  return keys;
 }
 
 export function appConfigRouter(guard?: RequestHandler) {
@@ -167,6 +193,7 @@ export function appConfigRouter(guard?: RequestHandler) {
       }
       const hotAppliedKeys = hotApplyIdentity(result.config, result.changedKeys);
       hotAppliedKeys.push(...hotApplyGroupWatch(result.config, result.changedKeys));
+      hotAppliedKeys.push(...hotApplyLlm(result.config, result.changedKeys));
       const wechatMode = result.config.modes?.wechat;
       if (result.changedKeys.includes('modes.wechat') && applyLocalWechatMode(wechatMode)) {
         refreshRuntime(Platform.WECHAT);

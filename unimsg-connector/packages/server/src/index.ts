@@ -85,7 +85,8 @@ const autoRules = new AutoRuleStore(
 const svc = new MessageService(
   repo,
   connectors,
-  new LlmService(isolated ? { mode: 'mock' } : {}),
+  // 2026-12-19：隔离档（线上）也支持 AI —— 用「高级配置 → AI 模型（可选）」里的真实配置（未配置时自动走本地规则），不再写死 mock
+  new LlmService(),
   new OcrService(),
   // 第 5 参按平台真实配额节流（飞书 900/min、钉钉 20/min、邮箱 60/min），
   // 不再所有平台共用 60/30 的粗粒度桶
