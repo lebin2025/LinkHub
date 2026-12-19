@@ -275,7 +275,7 @@ export function PlatformSetupGuide({
           下载电脑版微信 <ExportOutlined />
         </Button>
       )}
-      {feishu && !blocked && <Button size="small" icon={<SettingOutlined />} aria-expanded={showMachineConfig}
+      {isolated && feishu && !blocked && <Button size="small" icon={<SettingOutlined />} aria-expanded={showMachineConfig}
         onClick={() => { setShowMachineConfig(!showMachineConfig); if (!showMachineConfig) setShowForm(false); }}>
         {showMachineConfig ? '收起管理员配置' : '管理员配置'}
       </Button>}
