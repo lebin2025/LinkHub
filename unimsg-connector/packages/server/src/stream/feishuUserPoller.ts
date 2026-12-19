@@ -324,7 +324,9 @@ export async function pollFeishuUserOnce(deps: PollUserOnceDeps): Promise<PollUs
         }
         const msg = mapFeishuUserMessage(raw, item.chat, deps.state.selfOpenId, {
           now,
-          onlyMentionMe: !config.identity.feishu.groupIds.includes(item.chat.chatId),
+          // 默认（未填群）接收所有群的普通发言；填了「接收普通发言的群」后仅这些群收普通发言，其他群只收 @ 我
+          onlyMentionMe: config.identity.feishu.groupIds.length > 0
+            && !config.identity.feishu.groupIds.includes(item.chat.chatId),
         });
         if (!msg) {
           result.skipped += 1;

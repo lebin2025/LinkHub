@@ -283,7 +283,8 @@ export async function importFeishuHistory(
           } else {
             const msg = mapFeishuUserMessage(raw, chat, selfOpenId, {
               now: () => now,
-              onlyMentionMe: !config.identity.feishu.groupIds.includes(chat.chatId),
+              onlyMentionMe: config.identity.feishu.groupIds.length > 0
+                && !config.identity.feishu.groupIds.includes(chat.chatId),
             });
             if (!msg) {
               summary.skipped += 1;

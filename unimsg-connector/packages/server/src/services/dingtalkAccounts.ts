@@ -118,10 +118,14 @@ async function reconcile(account: Account, force = false): Promise<void> {
     if (account.stream) return;
     await client.getSelfOpenDingtalkId().catch(() => undefined);
     if (!service || accounts.get(account.ownerId) !== account || !scopedDingtalkReady()) return;
+    // 「高级配置 → 钉钉 → 接收普通发言的群」：留空默认收所有群的普通发言（加 all-group 订阅）；
+    // 填了则只给这些群开普通发言订阅（group），其他群仍只会收到 at-me（@我）。
+    const watchGroups = config.identity.dingtalk.groupIds;
+    const kinds = watchGroups.length > 0
+      ? config.identity.dingtalk.eventKinds.filter((kind) => kind !== 'all-group')
+      : [...new Set([...config.identity.dingtalk.eventKinds, 'all-group'])];
     const stream = new DingtalkPersonalStream(service, {
-      // 「高级配置 → 钉钉 → 接收普通发言的群」是整机级筛选（与飞书一致）：只决定额外收哪些群的普通发言，
-      // 不改变每个账号只用本人身份订阅/收取的事实。
-      profile: '', groupIds: config.identity.dingtalk.groupIds, ownerId: account.ownerId,
+      profile: '', groupIds: watchGroups, kinds, ownerId: account.ownerId,
       log: () => {}, warn: () => console.warn('[dingtalk-user] 独立账号订阅异常，请检查钉钉连接状态'),
     });
     stream.start();

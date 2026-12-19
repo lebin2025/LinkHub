@@ -163,13 +163,13 @@ export const APP_CONFIG_GROUPS: AppConfigGroupDef[] = [
 const ISOLATED_GROUP_FIELDS: Record<string, { keys: string[]; hint: string; notes?: Record<string, string> }> = {
   feishu: {
     keys: ['appId', 'appSecret', 'watchGroups'],
-    hint: '用你们公司的飞书自建应用：App ID 和 App Secret 用于让每位成员用自己的飞书账号授权登录；「接收普通发言的群」用于筛选哪些群里的普通发言也收进来。',
-    notes: { watchGroups: '点下方「从本人会话选群」勾选，或直接粘贴群 ID（oc_ 开头，多个用逗号分隔）。未选中的群只收 @你的消息，不会走机器人收发。' },
+    hint: '用你们公司的飞书自建应用：App ID 和 App Secret 用于让每位成员用自己的飞书账号授权登录；「接收普通发言的群」留空时所有群的普通发言都收，填写后只收所选群、其他群只收 @你的消息。',
+    notes: { watchGroups: '留空 = 所有群的普通发言都接收；填了群 ID（点下方「从本人会话选群」勾选，或粘贴 oc_ 开头 ID，多个用逗号分隔）后，只有这些群收普通发言，其他群只收 @你的消息。' },
   },
   dingtalk: {
     keys: ['watchGroups'],
-    hint: '用你自己的钉钉账号收发：这里只设置从哪些群接收普通发言，不需要填任何应用凭据。',
-    notes: { watchGroups: '点下方「从本人会话选群」勾选（最多 5 个），或直接粘贴群 ID，多个用逗号分隔。未选中的群只收 @你的消息。' },
+    hint: '用你自己的钉钉账号收发：这里只设置哪些群接收普通发言，不需要填任何应用凭据。留空时所有群的普通发言都收。',
+    notes: { watchGroups: '留空 = 所有群的普通发言都接收；填了群 ID（点下方「从本人会话选群」勾选，最多 5 个，或直接粘贴，多个用逗号分隔）后，只有这些群收普通发言，其他群只收 @你的消息。' },
   },
 };
 
