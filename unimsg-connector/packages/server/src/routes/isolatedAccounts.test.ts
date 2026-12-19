@@ -90,7 +90,9 @@ test('same HTTP server: two self-provisioned mail accounts, distinct scoped mess
     assert.equal((await call('/mail/accounts/test', b.token, { provider: 'custom', address: 'test@example.invalid',
       authCode: 'fixture', imapHost: 'untrusted.invalid' })).status, 400);
     assert.equal(saves.length, 2, 'custom endpoints and cross-tenant verification never run a probe');
-    assert.equal((await call('/app-config', b.token, { modes: { mail: 'real' } }, 'PUT')).status, 403);
+    // 2026-12-19：隔离档恢复「高级配置」，/api/app-config 允许读写；其余整机接口仍然 403。
+    assert.equal((await call('/app-config', b.token, { modes: { mail: 'real' } }, 'PUT')).status, 200);
+    assert.equal((await call('/diagnostics', b.token)).status, 403);
     const mail = (account: string, subject: string) => ({ source: 'imap', folder: 'INBOX', uid: 42, account,
       from: { address: 'sender@example.invalid', name: 'fixture sender' }, subject, text: subject, messageId: '<fixture>' });
     const [aIn, bIn] = await Promise.all([

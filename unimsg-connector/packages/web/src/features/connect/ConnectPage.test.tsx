@@ -280,7 +280,8 @@ describe('连接权限与部署能力', () => {
     const card = await showSetup('dingtalk');
     expect(screen.getByTestId('connect-step-feishu')).toBeInTheDocument();
     expect(screen.queryByTestId('connect-step-wechat')).toBeNull();
-    expect(screen.queryByText(/高级配置|机器人|进阶设置与排查/)).toBeNull();
+    expect(screen.getByRole('button', { name: /高级配置/ })).toBeInTheDocument();
+    expect(screen.queryByText(/机器人|进阶设置与排查/)).toBeNull();
     expect(screen.queryByRole('link', { name: /开发者后台/ })).toBeNull();
     expect(within(card).getByRole('button', { name: /登录钉钉/ })).toBeInTheDocument();
     fireEvent.click(within(card).getByRole('button', { name: /重新检查/ }));
@@ -308,7 +309,7 @@ describe('连接权限与部署能力', () => {
     expect(screen.queryByRole('button', { name: /添加.*邮箱/ })).toBeNull();
     await showSetup('dingtalk');
     expect(screen.queryByRole('button', { name: /登录钉钉/ })).toBeNull();
-    expect(screen.queryByText(/开发者后台|机器人|高级配置/)).toBeNull();
+    expect(screen.queryByText(/开发者后台|机器人/)).toBeNull();
   });
 
   it.each(['needs_admin', 'error'] as const)('隔离钉钉已授权但收信受阻（%s）仍能查看、退出或换号', async (state) => {

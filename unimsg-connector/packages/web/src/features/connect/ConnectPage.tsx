@@ -1187,9 +1187,9 @@ function ConnectSetup({ owner }: { owner: boolean }) {
               >
                 下载 Windows 版
               </Button>
-              {!isolated && <Button icon={<SettingOutlined />} onClick={() => openAppConfig('feishu')}>
+              <Button icon={<SettingOutlined />} onClick={() => openAppConfig('feishu')}>
                 高级配置
-              </Button>}
+              </Button>
               <Button
                 type="text"
                 icon={<ReloadOutlined />}
@@ -1275,7 +1275,7 @@ function ConnectSetup({ owner }: { owner: boolean }) {
       />
 
       <AppConfigModal
-        open={!isolated && appConfigOpen}
+        open={appConfigOpen}
         initialGroup={appConfigGroup}
         onClose={() => setAppConfigOpen(false)}
         onSaved={handleAppConfigSaved}

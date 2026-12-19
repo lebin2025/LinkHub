@@ -134,7 +134,7 @@ export function createApp(svc: MessageService, options: CreateAppOptions = {}) {
   if (accountIsolationEnabled()) {
     // Machine-wide integrations are never enabled for an isolated shared deployment.
     app.use(['/api/webhook', '/api/wechat', '/api/ingest', '/api/doctor',
-      '/api/app-config', '/api/diagnostics', '/api/auto-rules', '/api/desktop'], (_req, res) => {
+      '/api/diagnostics', '/api/auto-rules', '/api/desktop'], (_req, res) => {
       res.status(403).json({ ok: false, error: '这个版本不提供这项功能。' });
     });
   }
