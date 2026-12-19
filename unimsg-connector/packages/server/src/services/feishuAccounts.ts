@@ -11,6 +11,8 @@ import { feishuOwnerReady } from '../connectors/feishuUserAuth';
 import { startFeishuUserPoller, type FeishuUserPollerHandle } from '../stream/feishuUserPoller';
 
 const handles = new Map<string, FeishuUserPollerHandle>();
+/** handle 创建时间：区分「刚创建、异步检查还没跑完」和「真的被条件跳过/停住」 */
+const createdAt = new Map<string, number>();
 
 function baseDir(): string {
   return join(dirname(config.feishuAuth.tokenFile), 'feishu-accounts');
@@ -82,15 +84,27 @@ export function ensureFeishuAccountPoller(ownerId: string, svc: MessageService):
   const existing = handles.get(ownerId);
   if (existing) {
     if (existing.isRunning()) return;
-    // 上次启动被条件检查跳过（如令牌尚未生效）→ 允许本次重试，不再永久占位
+    // 刚创建的 poller 还要异步做身份检查才进入轮询，宽限期内不重建，避免重复轮询
+    if (Date.now() - (createdAt.get(ownerId) ?? 0) < 15_000) return;
+    // 上次被条件检查跳过或轮询已停 → 回收后按最新状态重试
+    try { existing.stop(); } catch { /* 已停 */ }
     handles.delete(ownerId);
+    createdAt.delete(ownerId);
   }
   if (!existsSync(tokenPath(ownerId))) return;
   // 没填应用凭据 / 令牌不可用时不启动，等下次授权成功或重启再试
   if (!platformAccountScope(ownerId, () => feishuOwnerReady())) return;
   rememberOwner(ownerId);
   const handle = platformAccountScope(ownerId, () => startFeishuUserPoller(svc));
-  if (handle) handles.set(ownerId, handle);
+  if (handle) {
+    handles.set(ownerId, handle);
+    createdAt.set(ownerId, Date.now());
+  }
+}
+
+/** 当前账号的飞书本人收信轮询是否真的在跑（给连接诊断用）。 */
+export function feishuAccountPollStatus(ownerId: string): { running: boolean } {
+  return { running: handles.get(ownerId)?.isRunning() === true };
 }
 
 export function reconcileFeishuAccounts(svc: MessageService): void {
@@ -109,5 +123,6 @@ export function stopAllFeishuAccounts(): void {
   for (const [ownerId, handle] of handles) {
     try { handle.stop(); } catch { /* 已停 */ }
     handles.delete(ownerId);
+    createdAt.delete(ownerId);
   }
 }

@@ -22,6 +22,8 @@ import { accountIsolationEnabled, platformAccountOwner } from '../services/platf
 import { receiveEnabled, resolveIdentity } from '../services/identity';
 import { usableIsolatedMail } from '../services/isolatedMailAccounts';
 import { agentOnline, agentTokenFor } from '../services/wechatAgent';
+import { dingtalkReceiveStatus } from '../services/dingtalkAccounts';
+import { feishuAccountPollStatus } from '../services/feishuAccounts';
 import {
   PROBE_TIMEOUT_MS,
   runProbes,
@@ -149,6 +151,28 @@ function isolatedChecks(): CheckResult[] {
     } else {
       push(platform, `${platform}:user-identity`, title, 'SKIP', view?.user.hint || `${label}本人账号尚未连接。`,
         `到「连接账号 → ${label}」完成本人的${label}授权。`);
+    }
+  }
+
+  // 收信通道运行态：授权成功 ≠ 正在收信（服务重启后轮询/订阅可能没恢复或握手失败）
+  if (owner) {
+    try {
+      const feishuView = (() => { try { return resolveIdentity(Platform.FEISHU); } catch { return undefined; } })();
+      if (feishuView?.user.linked) {
+        const running = feishuAccountPollStatus(owner).running;
+        push(Platform.FEISHU, 'feishu:receive', '飞书收信通道', running ? 'PASS' : 'FAIL',
+          running ? '本账号的飞书消息轮询正在运行，新消息会自动收进收件箱。'
+            : '本账号已授权飞书，但收信轮询没有在运行（常见于服务重启后未恢复）。',
+          running ? undefined : '点「刷新状态」或重新授权一次；系统每 30 秒也会自动重试拉起。');
+      }
+      const ding = dingtalkReceiveStatus();
+      if (ding.state !== 'not_linked') {
+        push(Platform.DINGTALK, 'dingtalk:receive', '钉钉收信通道',
+          ding.state === 'running' ? 'PASS' : ding.state === 'pending' ? 'SKIP' : 'FAIL',
+          ding.hint);
+      }
+    } catch {
+      // 读取通道状态失败不阻断其它自检项
     }
   }
 

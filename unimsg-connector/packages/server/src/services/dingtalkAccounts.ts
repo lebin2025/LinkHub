@@ -22,6 +22,8 @@ type Account = {
   startFailed?: boolean;
   /** 本次登录周期是否已触发过历史回填（退出/失效后重置） */
   historyTriggered?: boolean;
+  /** stream 创建时间：长时间 pending（订阅握手没完成）时自动重建 */
+  streamStartedAt?: number;
   tail: Promise<void>;
 };
 const accounts = new Map<string, Account>();
@@ -87,6 +89,7 @@ function serialize<T>(account: Account, action: () => Promise<T>): Promise<T> {
 async function stopStream(account: Account): Promise<void> {
   const stream = account.stream;
   account.stream = undefined;
+  account.streamStartedAt = undefined;
   account.startFailed = false;
   if (stream) await stream.stop();
 }
@@ -123,6 +126,7 @@ async function reconcile(account: Account, force = false): Promise<void> {
     });
     stream.start();
     account.stream = stream;
+    account.streamStartedAt = Date.now();
   }).catch(() => {
     if (accounts.get(account.ownerId) === account) account.startFailed = true;
     console.warn('[dingtalk-user] 无法更新独立钉钉连接，稍后重试');
@@ -163,7 +167,17 @@ export function startDingtalkAccounts(svc: MessageService, ownerIds: readonly st
   if (healthTimer) return;
   healthTimer = setInterval(() => {
     for (const account of accounts.values()) {
-      if (account.stream || hasDingtalkBinding(account.ownerId)) void reconcile(account, true);
+      // 订阅长时间停在 pending（握手一直没完成）→ 主动重建，避免重启后收信卡死
+      if (account.stream) {
+        const state = account.stream.receiverState();
+        if (state === 'pending' && Date.now() - (account.streamStartedAt ?? 0) > 90_000) {
+          void stopStream(account).then(() => {
+            if (accounts.get(account.ownerId) === account) return reconcile(account, true);
+          }).catch(() => undefined);
+        }
+        continue;
+      }
+      if (hasDingtalkBinding(account.ownerId)) void reconcile(account, true);
     }
   }, 45_000);
   healthTimer.unref?.();

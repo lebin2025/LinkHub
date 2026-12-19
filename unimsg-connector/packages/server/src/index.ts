@@ -302,6 +302,9 @@ if (isolated) {
   startDingtalkAccounts(svc, userStore().list().map((user) => user.id));
   // 恢复已授权账号的飞书本人轮询（每个 LinkHub 账号各一条）
   reconcileFeishuAccounts(svc);
+  // 重启后飞书轮询可能因令牌/条件瞬时未就绪被跳过：定时对齐自动补起（已运行的不受影响）
+  const feishuHealTimer = setInterval(() => reconcileFeishuAccounts(svc), 30_000);
+  feishuHealTimer.unref?.();
 }
 
 if (identityChannels) void (async () => {
