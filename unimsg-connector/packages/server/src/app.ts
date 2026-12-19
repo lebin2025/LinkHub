@@ -15,6 +15,7 @@ import { healthRouter } from './routes/health';
 import { webhookRouter, type WebhookRequest } from './routes/webhook';
 import { messagesRouter } from './routes/messages';
 import { feishuOAuthCallbackRouter, feishuOAuthRouter } from './routes/feishuOAuth';
+import { feishuMachineConfigRouter } from './routes/feishuMachineConfig';
 import { dingtalkPersonalRouter } from './routes/dingtalkPersonal';
 import { dingtalkHistoryRouter } from './routes/dingtalkHistory';
 import { feishuHistoryRouter } from './routes/feishuHistory';
@@ -148,6 +149,7 @@ export function createApp(svc: MessageService, options: CreateAppOptions = {}) {
   if (accountIsolationEnabled()) app.use('/api', apiAuth, wechatAgentMeRouter()); // 微信助手：本账号令牌与在线状态
   if (!accountIsolationEnabled()) app.use(['/api/feishu', '/api/dingtalk/personal', '/api/mail/accounts'], apiAuth, ownerOnly(svc));
   app.use('/api', apiAuth, feishuOAuthRouter(svc)); // Bearer 鉴权：发起飞书用户授权 / 保存应用凭据
+  app.use('/api', apiAuth, feishuMachineConfigRouter()); // 隔离档：管理员整机飞书凭据（唯一放开的整机写入口）
   app.use('/api', apiAuth, dingtalkPersonalRouter()); // Bearer 鉴权：钉钉本人身份（dws 登录/状态/注销）
   app.use('/api', apiAuth, dingtalkHistoryRouter(svc)); // Bearer 鉴权：钉钉聊天记录历史回填（只读拉取）
   app.use('/api', apiAuth, feishuHistoryRouter(svc)); // Bearer 鉴权：飞书聊天记录历史导入（只读拉取）

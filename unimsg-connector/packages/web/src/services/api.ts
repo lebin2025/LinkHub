@@ -662,6 +662,9 @@ export interface MessageApi {
   feishuReadiness?(): Promise<import('@unimsg/shared').FeishuReadiness>;
   feishuAppStatus?(): Promise<{ configured: boolean; appId: string; hasSecret: boolean; redirectUri: string }>;
   feishuAppSave?(input: { appId: string; appSecret: string }): Promise<{ configured: boolean; appId: string; hasSecret: boolean; redirectUri: string }>;
+  /** 隔离档：读取/保存管理员整机飞书凭据（一处填写，全员免填；凭据脱敏回显） */
+  feishuMachineConfigStatus?(): Promise<{ configured: boolean; appId: string; hasSecret: boolean; redirectUri: string; managedByEnv: boolean }>;
+  feishuMachineConfigSave?(input: { appId: string; appSecret: string }): Promise<{ configured: boolean; appId: string; hasSecret: boolean; redirectUri: string; managedByEnv: boolean }>;
   /** 手动回填飞书最近 N 天历史消息（只导本人可见、别人发来的；不会自动回复/花 AI 分析） */
   feishuHistoryImport?(input: { days: number }): Promise<FeishuHistoryImportResult>;
   /** 手动回填钉钉最近 N 天历史消息（只导本人可见、别人发来的；不会自动回复/花 AI 分析） */

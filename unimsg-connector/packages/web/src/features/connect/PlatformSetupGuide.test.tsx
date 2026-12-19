@@ -59,7 +59,12 @@ describe('平台开通指引：本人连接、恢复和权限边界', () => {
     expect(screen.getByText(redirectUri)).toBeInTheDocument();
     expect(screen.queryByText(/机器人|进阶设置与排查/)).toBeNull();
     expect(screen.queryByRole('link')).toBeNull();
+    // 管理员配置按钮：点击就地展开整机配置表单（不再跳转外链）
+    fireEvent.click(screen.getByRole('button', { name: /管理员配置/ }));
+    expect(screen.getByText(/请企业管理员先去配置环境后才能开始使用/)).toBeVisible();
+    expect(screen.getAllByPlaceholderText('App ID').length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByRole('button', { name: '修改应用信息' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /收起管理员配置/ }));
 
     rerender(<PlatformSetupGuide step={step('feishu', { detail: { configured: true, redirectUri } })} isolated dwsAvailable />);
     expect(screen.queryByRole('alert')).toBeNull();

@@ -445,6 +445,19 @@ export class HttpApi implements MessageApi {
     return r.data;
   }
 
+  async feishuMachineConfigStatus(): Promise<{ configured: boolean; appId: string; hasSecret: boolean; redirectUri: string; managedByEnv: boolean }> {
+    const r = await this.request<{ data: { configured: boolean; appId: string; hasSecret: boolean; redirectUri: string; managedByEnv: boolean } }>('/api/feishu/machine-config');
+    return r.data;
+  }
+
+  async feishuMachineConfigSave(input: { appId: string; appSecret: string }): Promise<{ configured: boolean; appId: string; hasSecret: boolean; redirectUri: string; managedByEnv: boolean }> {
+    const r = await this.request<{ data: { configured: boolean; appId: string; hasSecret: boolean; redirectUri: string; managedByEnv: boolean } }>('/api/feishu/machine-config', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    return r.data;
+  }
+
   async feishuReadiness(): Promise<import('@unimsg/shared').FeishuReadiness> {
     const result = await this.request<{ data: import('@unimsg/shared').FeishuReadiness }>(
       '/api/feishu/readiness', { method: 'POST', body: '{}' }, { timeoutMs: 32_000 },

@@ -1,7 +1,7 @@
 /** 与连接卡片共用真实状态和操作。链接绝不携带用户输入、授权码或凭据。 */
-import { useState, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useState, type ComponentProps, type ReactNode } from 'react';
 import { Button, Input, Typography } from 'antd';
-import { ExportOutlined, ReloadOutlined } from '@ant-design/icons';
+import { ExportOutlined, ReloadOutlined, SettingOutlined } from '@ant-design/icons';
 import { Platform } from '@unimsg/shared';
 import type { OnboardingStep } from '../../services/api';
 import { services } from '../../store';
@@ -163,6 +163,65 @@ function IsolatedFeishuAppEditor({ redirectUri }: { redirectUri?: string }) {
   );
 }
 
+/** 管理员整机配置（隔离档）：填一次 App ID/Secret，写服务端 linkhub-config.json，全员免填。 */
+function MachineFeishuConfigForm({ redirectUri }: { redirectUri?: string }) {
+  const [appId, setAppId] = useState('');
+  const [appSecret, setAppSecret] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [status, setStatus] = useState<{ configured: boolean; appId: string; managedByEnv: boolean } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    services.api.feishuMachineConfigStatus?.().then((s) => {
+      if (alive) setStatus(s);
+    }).catch(() => { /* 状态读取失败不阻断填写 */ });
+    return () => { alive = false; };
+  }, []);
+  const save = async () => {
+    if (!appId.trim()) { setErr('请填写 App ID。'); return; }
+    if (!appSecret.trim()) { setErr('请填写 App Secret。'); return; }
+    setBusy(true); setErr('');
+    try {
+      await services.api.feishuMachineConfigSave?.({ appId: appId.trim(), appSecret: appSecret.trim() });
+      window.location.reload();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : '保存失败，请稍后再试');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const managedByEnv = status?.managedByEnv === true;
+  return (
+    <div style={{ marginTop: 8, maxWidth: 460, padding: 12, border: '1px solid var(--border)', borderRadius: 8 }}>
+      <div style={{ fontSize: '0.8125rem', color: 'var(--text-2)', marginBottom: 8 }}>
+        这是企业管理员配置：填一次，本企业所有成员共用，员工用各自飞书账号登录即可，不用分别填凭据。
+      </div>
+      {status?.configured && (
+        <div style={{ fontSize: '0.8125rem', color: 'var(--text-2)', marginBottom: 8 }}>
+          当前已配置：{status.appId}（App Secret 已保存，不回显）。如需更换，重新填写后保存。
+        </div>
+      )}
+      {managedByEnv && (
+        <div style={{ fontSize: '0.8125rem', color: 'var(--text-2)', marginBottom: 8 }}>
+          凭据已由部署人员在服务器环境变量中配置，本页无法覆盖。请直接联系部署人员修改。
+        </div>
+      )}
+      <Input placeholder="App ID" value={appId} onChange={(e) => setAppId(e.target.value)} style={{ marginBottom: 6 }} disabled={managedByEnv} />
+      <Input.Password placeholder="App Secret" value={appSecret} onChange={(e) => setAppSecret(e.target.value)} style={{ marginBottom: 6 }} disabled={managedByEnv} />
+      <Button type="primary" size="small" loading={busy} disabled={managedByEnv} onClick={() => void save()}>保存整机配置</Button>
+      {redirectUri && (
+        <div style={{ marginTop: 8, fontSize: '0.8125rem', lineHeight: 1.6 }}>
+          请管理员在飞书「安全设置 → 重定向 URL」中添加此地址。
+          <div style={{ wordBreak: 'break-all' }}>
+            <Typography.Text code copyable={{ text: redirectUri }}>{redirectUri}</Typography.Text>
+          </div>
+        </div>
+      )}
+      {err && <div role="alert" style={{ marginTop: 6, color: 'var(--danger)' }}>{err}</div>}
+    </div>
+  );
+}
+
 export function PlatformSetupGuide({
   step, isolated, dwsAvailable, onRefresh, checkFeishu, mailActions, children, advanced,
 }: GuideProps) {
@@ -170,6 +229,7 @@ export function PlatformSetupGuide({
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [more, setMore] = useState(false);
   const [showForm, setShowForm] = useState(false);
+  const [showMachineConfig, setShowMachineConfig] = useState(false);
   if (isolated && step.id !== 'dingtalk' && step.id !== 'mail' && step.id !== 'feishu') return null;
   const blocked = step.detail?.readOnly === true || step.detail?.personalBlocked === true ||
     (isolated && (step.state === 'error' || step.state === 'needs_admin'));
@@ -215,8 +275,14 @@ export function PlatformSetupGuide({
           下载电脑版微信 <ExportOutlined />
         </Button>
       )}
+      {feishu && !blocked && <Button size="small" icon={<SettingOutlined />} aria-expanded={showMachineConfig}
+        onClick={() => { setShowMachineConfig(!showMachineConfig); if (!showMachineConfig) setShowForm(false); }}>
+        {showMachineConfig ? '收起管理员配置' : '管理员配置'}
+      </Button>}
       {configureFeishu && <Button size="small" type="primary" aria-expanded={showForm}
-        onClick={() => setShowForm(!showForm)}>{showForm ? '收起应用信息' : '填写飞书应用信息'}</Button>}
+        onClick={() => { setShowForm(!showForm); if (!showForm) setShowMachineConfig(false); }}>
+        {showForm ? '收起应用信息' : '填写飞书应用信息'}
+      </Button>}
       {isolated && feishu && !blocked && step.detail?.configured === true && (
         <IsolatedFeishuAppEditor redirectUri={redirectUri} />
       )}
@@ -237,6 +303,14 @@ export function PlatformSetupGuide({
     {refreshFailed && <div role="alert" className="connect-card__identity-warning">检查失败，请稍后重试。</div>}
     {issue && !(configureFeishu && showForm) && !refreshFailed && <div role="alert" className="connect-card__identity-warning">{issue}</div>}
     {configureFeishu && showForm && <IsolatedFeishuAppForm redirectUri={redirectUri} />}
+    {feishu && isolated && !blocked && showMachineConfig && (
+      <>
+        <div className="connect-card__identity-warning" style={{ color: 'var(--text-2)' }}>
+          请企业管理员先去配置环境后才能开始使用：先在飞书开放平台建好自建应用、开权限并发布，再把 App ID 和 App Secret 填到下方保存到服务器。
+        </div>
+        <MachineFeishuConfigForm redirectUri={redirectUri} />
+      </>
+    )}
     {!isolated && more && !step.detail?.readOnly && <>
       {advanced}
       {feishu && !blocked && <FeishuSetupGuide step={step} canCheck={Boolean(checkFeishu)} />}
